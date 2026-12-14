@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --brand-primary: #16A34A;
+    --brand-dark: #14532D;
+    --brand-light: #DCFCE7;
+    --surface-bg: #F7FAF7;
+    --surface-card: #FFFFFF;
+    --text-primary: #1F2937;
+    --text-secondary: #6B7280;
+    --border-hairline: #E5E7EB;
+    --semantic-danger: #DC2626;
+    --semantic-warning: #F59E0B;
+  }
+
+  html {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
+    background-color: #F7FAF7;
+    color: #1F2937;
+  }
+
+  html[dir="rtl"] {
+    font-family: 'Noto Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Print Styles for A4 Invoice and 80mm Thermal Receipt */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #printable-invoice-area,
+  #printable-invoice-area *,
+  #printable-receipt-area,
+  #printable-receipt-area *,
+  #printable-report-area,
+  #printable-report-area * {
+    visibility: visible;
+  }
+  #printable-invoice-area,
+  #printable-receipt-area,
+  #printable-report-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  #printable-receipt-area.thermal-80mm {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    font-size: 11px !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

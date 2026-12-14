@@ -1,0 +1,6 @@
+{
+  "name": "TYPING CENTER PRO",
+  "description": "Complete Typing Center Management, POS, Accounting & Staff Cash Control System for Qatar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
