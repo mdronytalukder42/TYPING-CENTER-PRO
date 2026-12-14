@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { QATAR_STANDARD_SERVICES } from '../data/qatarServicesCatalog';
 import { getTranslation } from '../i18n/translations';
 import {
   createEmptyDatabaseState,
@@ -18,6 +19,7 @@ import {
   fetchUserProfile,
   finalizeDraftInvoiceRpc,
   importCustomersBulk,
+  importDefaultQatarServicesBulk,
   insertBankAccountRow,
   insertCustomer,
   insertOnlinePaymentRow,
@@ -182,7 +184,10 @@ interface AppContextValue {
     companyNameAr: string;
   }) => Promise<ActionResult>;
   signOut: () => Promise<void>;
+  passwordRecoveryMode: boolean;
+  clearPasswordRecoveryMode: () => void;
   changeMyPassword: (currentPassword: string, newPassword: string) => Promise<ActionResult>;
+  resetPasswordFromSession: (newPassword: string) => Promise<ActionResult>;
   sendPasswordResetEmail: (email: string) => Promise<ActionResult>;
   exportBackupJson: () => Promise<void>;
   canAccess: (moduleKey: string) => boolean;
@@ -211,6 +216,7 @@ interface AppContextValue {
   addService: (data: Omit<ServiceItem, 'id' | 'defaultPrice' | 'createdAt'>) => Promise<ActionResult>;
   updateService: (id: string, data: Partial<ServiceItem>) => Promise<ActionResult>;
   deleteUnusedService: (id: string) => Promise<ActionResult>;
+  importDefaultQatarServices: () => Promise<ActionResult>;
   // POS & Invoices
   createInvoice: (payload: CreateInvoicePayload) => Promise<ActionResult>;
   finalizeDraftInvoice: (invoiceId: string, payments: PosPaymentSplitInput[]) => Promise<ActionResult>;
@@ -360,6 +366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     checked: false,
     ok: false,
   });
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(false);
   const manualAuthInFlightRef = useRef(false);
 
   const [lang, setLangState] = useState<Language>(() => {
@@ -502,7 +509,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await syncAuthSession(data.session?.user?.id ?? null, data.session?.user?.email ?? null);
     })();
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+      }
       if (manualAuthInFlightRef.current) return;
       syncAuthSession(session?.user?.id ?? null, session?.user?.email ?? null);
     });
@@ -747,6 +757,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return notify('success', 'Your password has been updated successfully.');
     } catch (err) {
       return notify('error', errMessage(err, 'Failed to update password.'));
+    }
+  };
+
+  const resetPasswordFromSession = async (newPassword: string): Promise<ActionResult> => {
+    if (!currentUser || !supabase || !isSupabaseConfigured) {
+      return notify('error', 'Authentication required.');
+    }
+    if (newPassword.length < 6) {
+      return notify('error', 'New password must be at least 6 characters.');
+    }
+    try {
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (updateErr) {
+        return notify('error', updateErr.message);
+      }
+      try {
+        await writeAuditRow(
+          currentUser,
+          'STAFF_UPDATED',
+          'profiles',
+          currentUser.id,
+          null,
+          { event: passwordRecoveryMode ? 'PASSWORD_RECOVERY_COMPLETED' : 'SELF_PASSWORD_RESET_SESSION' }
+        );
+      } catch {
+        // non-fatal audit write
+      }
+      setPasswordRecoveryMode(false);
+      return notify('success', 'New password saved successfully!');
+    } catch (err) {
+      return notify('error', errMessage(err, 'Failed to reset password.'));
     }
   };
 
@@ -1041,6 +1084,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return notify('success', 'Unused service deleted.');
     } catch (err) {
       return notify('error', errMessage(err, 'Failed to delete service.'));
+    }
+  };
+
+  const importDefaultQatarServices = async (): Promise<ActionResult> => {
+    if (!currentUser || !isOpsUser) {
+      return notify('error', 'Owner, Admin, or Manager permission required.');
+    }
+    const categoryByCode = new Map(
+      db.serviceCategories.map((c) => [c.code.toUpperCase(), c.id])
+    );
+    const existingNames = new Set(
+      db.services.map((s) => s.nameEn.trim().toLowerCase())
+    );
+
+    const rowsToInsert = QATAR_STANDARD_SERVICES.slice()
+      .sort((a, b) => a.serial - b.serial)
+      .filter((item) => !existingNames.has(item.nameEn.trim().toLowerCase()))
+      .map((item) => {
+        const categoryId =
+          categoryByCode.get(item.categoryCode.toUpperCase()) ??
+          db.serviceCategories[0]?.id ??
+          '';
+        return {
+          categoryId,
+          nameEn: item.nameEn,
+          nameAr: item.nameAr,
+          governmentFee: item.governmentFee,
+          serviceCharge: item.serviceCharge,
+          additionalCharge: item.additionalCharge,
+          staffCommission: item.staffCommission,
+          description: item.description,
+          isActive: true,
+        };
+      })
+      .filter((row) => Boolean(row.categoryId));
+
+    if (rowsToInsert.length === 0) {
+      return notify('success', 'All standard Qatar typing center services are already loaded.');
+    }
+
+    try {
+      const count = await importDefaultQatarServicesBulk(currentUser, rowsToInsert);
+      await refreshData();
+      return notify('success', `Loaded ${count} Qatar typing center services in serial order.`);
+    } catch (err) {
+      return notify('error', errMessage(err, 'Failed to load standard services.'));
     }
   };
 
@@ -1521,7 +1610,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     signUpFirstOwner,
     bootstrapFirstOwner,
     signOut,
+    passwordRecoveryMode,
+    clearPasswordRecoveryMode: () => setPasswordRecoveryMode(false),
     changeMyPassword,
+    resetPasswordFromSession,
     sendPasswordResetEmail,
     exportBackupJson,
     canAccess,
@@ -1534,6 +1626,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addService,
     updateService,
     deleteUnusedService,
+    importDefaultQatarServices,
     createInvoice,
     finalizeDraftInvoice,
     recordInvoicePayment,

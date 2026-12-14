@@ -1,17 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, ListChecks, Plus, Trash2 } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, SearchInput, StatusLabel } from '../components/ui/Primitives';
 import { useApp } from '../context/AppContext';
 import { ServiceItem } from '../types/database';
 import { exportToExcel, formatQAR } from '../utils/formatters';
 
 export const ServicesPage: React.FC = () => {
-  const { db, currentUser, t, lang, addService, updateService, deleteUnusedService } = useApp();
+  const {
+    db,
+    currentUser,
+    t,
+    lang,
+    addService,
+    updateService,
+    deleteUnusedService,
+    importDefaultQatarServices,
+  } = useApp();
   const [catFilter, setCatFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [importingCatalog, setImportingCatalog] = useState(false);
 
   const [categoryId, setCategoryId] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -110,6 +120,16 @@ export const ServicesPage: React.FC = () => {
     );
   };
 
+  const handleRestoreCatalog = async () => {
+    if (importingCatalog) return;
+    setImportingCatalog(true);
+    try {
+      await importDefaultQatarServices();
+    } finally {
+      setImportingCatalog(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -121,6 +141,21 @@ export const ServicesPage: React.FC = () => {
         }
         actions={
           <div className="flex flex-wrap gap-2">
+            {canManage && (
+              <button
+                type="button"
+                disabled={importingCatalog}
+                onClick={() => void handleRestoreCatalog()}
+                className="px-3.5 py-2 text-xs font-semibold text-[#14532D] bg-[#F7FAF7] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <ListChecks className="w-4 h-4" />
+                <span>
+                  {importingCatalog
+                    ? (lang === 'ar' ? 'جاري التحميل...' : 'Loading...')
+                    : (lang === 'ar' ? 'استعادة الخدمات القطرية' : 'Load Qatar Services')}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExport}
@@ -171,12 +206,30 @@ export const ServicesPage: React.FC = () => {
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title={t.noRecords} />
+        <div className="bg-white border border-[#E5E7EB] rounded-xl p-6 text-center space-y-3">
+          <EmptyState title={t.noRecords} />
+          {db.services.length === 0 && canManage && (
+            <button
+              type="button"
+              disabled={importingCatalog}
+              onClick={() => void handleRestoreCatalog()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <ListChecks className="w-4 h-4" />
+              <span>
+                {importingCatalog
+                  ? (lang === 'ar' ? 'جاري تحميل قائمة الخدمات...' : 'Loading Qatar Service Catalog...')
+                  : (lang === 'ar' ? 'تحميل قائمة خدمات قطر القياسية (54 خدمة)' : 'Load Standard Qatar Typing Services (54)')}
+              </span>
+            </button>
+          )}
+        </div>
       ) : (
         <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[#F7FAF7] text-xs text-[#6B7280] border-b border-[#E5E7EB]">
               <tr>
+                <th className="text-start px-3 py-3 w-12">#</th>
                 <th className="text-start px-4 py-3">Service Name (EN / AR)</th>
                 <th className="text-start px-4 py-3">Category</th>
                 <th className="text-end px-4 py-3">Gov Fee</th>
@@ -188,10 +241,13 @@ export const ServicesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5E7EB]">
-              {filtered.map((s) => {
+              {filtered.map((s, idx) => {
                 const cat = db.serviceCategories.find((c) => c.id === s.categoryId);
                 return (
                   <tr key={s.id} className="hover:bg-[#F7FAF7]/60">
+                    <td className="px-3 py-2.5 font-mono-num text-xs text-[#6B7280]">
+                      {String(idx + 1).padStart(2, '0')}
+                    </td>
                     <td className="px-4 py-2.5">
                       <div className="font-semibold text-[#1F2937]">{s.nameEn}</div>
                       <div className="text-xs text-[#6B7280]" dir="rtl">{s.nameAr}</div>

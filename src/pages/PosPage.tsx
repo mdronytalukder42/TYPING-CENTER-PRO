@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, UserPlus, Wrench } from 'lucide-react';
+import { ListChecks, Plus, Trash2, UserPlus, Wrench } from 'lucide-react';
 import { InvoiceDocumentModal } from '../components/invoices/InvoiceDocumentModal';
 import { Modal, PageHeader, SearchInput } from '../components/ui/Primitives';
 import { PosLineInput, PosPaymentSplitInput, useApp } from '../context/AppContext';
@@ -7,7 +7,7 @@ import { Invoice, PaymentMethodType } from '../types/database';
 import { formatQAR } from '../utils/formatters';
 
 export const PosPage: React.FC = () => {
-  const { db, currentUser, t, lang, createInvoice, addCustomer } = useApp();
+  const { db, currentUser, t, lang, createInvoice, addCustomer, importDefaultQatarServices } = useApp();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [serviceSearch, setServiceSearch] = useState('');
@@ -21,6 +21,7 @@ export const PosPage: React.FC = () => {
   const [createdInvoice, setCreatedInvoice] = useState<Invoice | null>(null);
   const [pendingCreatedInvoiceId, setPendingCreatedInvoiceId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
 
   // Quick Add Customer Modal
   const [showNewCustomer, setShowNewCustomer] = useState(false);
@@ -258,19 +259,65 @@ export const PosPage: React.FC = () => {
           </div>
 
           <div className="max-h-[480px] overflow-y-auto divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded-xl">
-            {visibleServices.map((srv) => (
+            {visibleServices.length === 0 && (
+              <div className="px-4 py-6 text-center space-y-2.5 bg-[#F9FAFB]">
+                <div className="text-xs font-medium text-[#6B7280]">
+                  {db.services.length === 0
+                    ? (lang === 'ar'
+                        ? 'دليل الخدمات فارغ حالياً في قاعدة البيانات.'
+                        : 'No catalog services added yet.')
+                    : (lang === 'ar'
+                        ? 'لا توجد خدمات مطابقة للبحث.'
+                        : 'No services match this category or search.')}
+                </div>
+                {db.services.length === 0 &&
+                  (currentUser?.role === 'OWNER' ||
+                    currentUser?.role === 'ADMIN' ||
+                    currentUser?.role === 'MANAGER') && (
+                    <button
+                      type="button"
+                      disabled={loadingCatalog}
+                      onClick={async () => {
+                        setLoadingCatalog(true);
+                        try {
+                          await importDefaultQatarServices();
+                        } finally {
+                          setLoadingCatalog(false);
+                        }
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <ListChecks className="w-3.5 h-3.5" />
+                      <span>
+                        {loadingCatalog
+                          ? (lang === 'ar' ? 'جاري التحميل...' : 'Loading Services...')
+                          : (lang === 'ar'
+                              ? 'تحميل خدمات قطر القياسية (54)'
+                              : 'Load Standard Qatar Services (54)')}
+                      </span>
+                    </button>
+                  )}
+              </div>
+            )}
+
+            {visibleServices.map((srv, idx) => (
               <button
                 key={srv.id}
                 type="button"
                 onClick={() => addCatalogService(srv.id)}
                 className="w-full text-start px-3.5 py-2.5 hover:bg-[#F7FAF7] flex items-center justify-between gap-3 transition-colors"
               >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#1F2937] truncate">
-                    {lang === 'ar' ? srv.nameAr : srv.nameEn}
-                  </div>
-                  <div className="text-[11px] text-[#6B7280] font-mono-num">
-                    Gov: {srv.governmentFee} · Svc: {srv.serviceCharge} QAR
+                <div className="min-w-0 flex items-start gap-2.5">
+                  <span className="font-mono-num text-[11px] font-bold text-[#16A34A] bg-[#F7FAF7] border border-[#DCFCE7] rounded px-1.5 py-0.5 shrink-0 mt-0.5">
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#1F2937] truncate">
+                      {lang === 'ar' ? srv.nameAr : srv.nameEn}
+                    </div>
+                    <div className="text-[11px] text-[#6B7280] font-mono-num">
+                      Gov: {srv.governmentFee} · Svc: {srv.serviceCharge} QAR
+                    </div>
                   </div>
                 </div>
                 <span className="font-mono-num text-xs font-bold text-[#14532D] shrink-0">

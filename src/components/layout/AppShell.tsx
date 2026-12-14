@@ -75,6 +75,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     refreshData,
     toast,
     clearToast,
+    passwordRecoveryMode,
+    clearPasswordRecoveryMode,
   } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -375,8 +377,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       <ChangePasswordModal
-        open={passwordModalOpen}
-        onClose={() => setPasswordModalOpen(false)}
+        open={passwordModalOpen || passwordRecoveryMode}
+        initialForgotMode={passwordRecoveryMode}
+        onClose={() => {
+          setPasswordModalOpen(false);
+          clearPasswordRecoveryMode();
+        }}
       />
     </div>
   );

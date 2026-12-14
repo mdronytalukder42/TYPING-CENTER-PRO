@@ -41,6 +41,7 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [localError, setLocalError] = useState('');
 
   // First Owner Bootstrap State
   const [ownerName, setOwnerName] = useState('');
@@ -54,25 +55,31 @@ export const LoginPage: React.FC = () => {
     setSetupMode(false);
     setResetMode(false);
     setPassword('');
+    setLocalError('');
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLocalError('');
     setLoading(true);
-    await signInWithCredentials(email, password, portal);
+    const res = await signInWithCredentials(email, password, portal);
     setLoading(false);
+    if (!res.ok) setLocalError(res.message);
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLocalError('');
     setLoading(true);
     const res = await sendPasswordResetEmail(email);
     setLoading(false);
     if (res.ok) setResetMode(false);
+    else setLocalError(res.message);
   };
 
   const handleCreateFirstOwner = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLocalError('');
     setLoading(true);
     const res = await signUpFirstOwner({
       email,
@@ -85,19 +92,22 @@ export const LoginPage: React.FC = () => {
     });
     setLoading(false);
     if (res.ok) setSetupMode(false);
+    else setLocalError(res.message);
   };
 
   const handleCompleteBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLocalError('');
     setLoading(true);
-    await bootstrapFirstOwner({
+    const res = await bootstrapFirstOwner({
       fullName: ownerName,
       fullNameAr: ownerNameAr,
       phone: ownerPhone,
       companyNameEn: companyEn,
-      companyNameAr: companyAr,
+      companyNameAr: companyAr || 'مركز الطباعة المحترف',
     });
     setLoading(false);
+    if (!res.ok) setLocalError(res.message);
   };
 
   return (
@@ -202,15 +212,15 @@ export const LoginPage: React.FC = () => {
                 Cash Safe.
               </p>
 
-              {toast && (
+              {(localError || toast) && (
                 <div
                   className={`px-4 py-2.5 rounded-lg text-xs font-medium border ${
-                    toast.type === 'error'
+                    localError || toast?.type === 'error'
                       ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
                       : 'bg-[#DCFCE7] border-[#BBF7D0] text-[#14532D]'
                   }`}
                 >
-                  {toast.message}
+                  {localError || toast?.message}
                 </div>
               )}
 
@@ -331,15 +341,15 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
 
-              {toast && (
+              {(localError || toast) && (
                 <div
                   className={`px-4 py-2.5 rounded-lg text-xs font-medium border ${
-                    toast.type === 'error'
+                    localError || toast?.type === 'error'
                       ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
                       : 'bg-[#DCFCE7] border-[#BBF7D0] text-[#14532D]'
                   }`}
                 >
-                  {toast.message}
+                  {localError || toast?.message}
                 </div>
               )}
 

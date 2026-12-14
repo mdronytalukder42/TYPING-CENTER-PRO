@@ -561,7 +561,7 @@ export async function fetchFullDatabaseState(currentProfile: Profile): Promise<D
     client.from('staff').select('*').order('employee_code', { ascending: true }),
     client.from('customers').select('*').order('created_at', { ascending: false }),
     client.from('service_categories').select('*').order('sort_order', { ascending: true }),
-    client.from('services').select('*').order('created_at', { ascending: false }),
+    client.from('services').select('*').order('created_at', { ascending: true }),
     client.from('invoices').select('*').order('invoice_date', { ascending: false }),
     client.from('invoice_items').select('*'),
     client.from('payments').select('*').order('payment_date', { ascending: false }),
@@ -643,12 +643,26 @@ export async function fetchFullDatabaseState(currentProfile: Profile): Promise<D
     };
   });
 
+  const serviceCategories = ((categoriesRes.data ?? []) as Record<string, unknown>[]).map(mapServiceCategory);
+  const categoryOrderMap = new Map<string, number>(
+    serviceCategories.map((c) => [c.id, c.sortOrder])
+  );
+  const services = ((servicesRes.data ?? []) as Record<string, unknown>[])
+    .map(mapService)
+    .sort((a, b) => {
+      const catDiff = (categoryOrderMap.get(a.categoryId) ?? 999) - (categoryOrderMap.get(b.categoryId) ?? 999);
+      if (catDiff !== 0) return catDiff;
+      const timeDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      if (Number.isFinite(timeDiff) && timeDiff !== 0) return timeDiff;
+      return a.nameEn.localeCompare(b.nameEn);
+    });
+
   return {
     profiles: ((profilesRes.data ?? []) as Record<string, unknown>[]).map(mapProfile),
     staff: ((staffRes.data ?? []) as Record<string, unknown>[]).map(mapStaff),
     customers: ((customersRes.data ?? []) as Record<string, unknown>[]).map(mapCustomer),
-    serviceCategories: ((categoriesRes.data ?? []) as Record<string, unknown>[]).map(mapServiceCategory),
-    services: ((servicesRes.data ?? []) as Record<string, unknown>[]).map(mapService),
+    serviceCategories,
+    services,
     invoices: ((invoicesRes.data ?? []) as Record<string, unknown>[]).map(mapInvoice),
     invoiceItems: ((invoiceItemsRes.data ?? []) as Record<string, unknown>[]).map(mapInvoiceItem),
     payments: ((paymentsRes.data ?? []) as Record<string, unknown>[]).map(mapPayment),
@@ -886,6 +900,35 @@ export async function insertServiceRow(
     price: data.governmentFee + data.serviceCharge + data.additionalCharge,
   });
   return id;
+}
+
+export async function importDefaultQatarServicesBulk(
+  actor: Profile,
+  rows: Array<Omit<ServiceItem, 'id' | 'defaultPrice' | 'createdAt'>>
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const client = requireClient();
+  const baseMs = Date.now();
+  const payload = rows.map((data, idx) => ({
+    category_id: data.categoryId,
+    name_en: data.nameEn.trim(),
+    name_ar: (data.nameAr || data.nameEn).trim(),
+    government_fee: data.governmentFee,
+    service_charge: data.serviceCharge,
+    additional_charge: data.additionalCharge,
+    staff_commission: data.staffCommission,
+    description: data.description?.trim() || null,
+    is_custom_one_time: false,
+    is_active: true,
+    created_at: new Date(baseMs + idx * 1000).toISOString(),
+  }));
+
+  const { error } = await client.from('services').insert(payload);
+  if (error) throw error;
+  await writeAuditRow(actor, 'SERVICE_UPDATED', 'services', 'catalog-seed', null, {
+    importedCount: payload.length,
+  });
+  return payload.length;
 }
 
 export async function updateServiceRow(
