@@ -1079,6 +1079,50 @@ export async function refundInvoiceRpc(invoiceId: string, reason: string): Promi
   if (error) throw error;
 }
 
+export async function updateInvoiceAtomicRpc(params: {
+  invoiceId: string;
+  customerName: string;
+  customerMobile: string;
+  customerQid?: string;
+  notes?: string;
+  assignedStaffId?: string;
+  items: Array<{
+    serviceId: string | null;
+    categoryId: string;
+    serviceNameEn: string;
+    serviceNameAr: string;
+    isCustomService: boolean;
+    quantity: number;
+    governmentFee: number;
+    serviceCharge: number;
+    additionalCharge: number;
+    discount: number;
+    commissionPerUnit: number;
+    notes?: string;
+  }>;
+}): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.rpc('update_invoice_atomic', {
+    p_invoice_id: params.invoiceId,
+    p_customer_name: params.customerName,
+    p_customer_mobile: params.customerMobile,
+    p_customer_qid: params.customerQid || null,
+    p_notes: params.notes || null,
+    p_items: params.items,
+    p_assigned_staff_id: params.assignedStaffId || null,
+  });
+  if (error) throw error;
+}
+
+export async function deleteInvoiceAtomicRpc(invoiceId: string, reason: string): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.rpc('delete_invoice_atomic', {
+    p_invoice_id: invoiceId,
+    p_reason: reason,
+  });
+  if (error) throw error;
+}
+
 export async function postCashEntryRpc(params: {
   cashAccountId: string;
   direction: 'IN' | 'OUT';

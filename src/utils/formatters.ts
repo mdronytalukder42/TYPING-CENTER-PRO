@@ -171,3 +171,70 @@ export function exportInvoicePDF(
 
   doc.save(`${invoice.invoiceNumber}.pdf`);
 }
+
+export function normalizeWhatsAppPhone(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.length === 8) digits = `974${digits}`;
+  return digits;
+}
+
+export function buildInvoiceWhatsAppMessage(
+  invoice: Invoice,
+  items: InvoiceItem[],
+  staffName: string,
+  settings: CenterSettings
+): string {
+  const lines: string[] = [
+    `*${settings.companyNameEn}*`,
+    settings.companyNameAr ? settings.companyNameAr : '',
+    settings.phone ? `Tel: ${settings.phone}` : '',
+    '------------------------',
+    `*INVOICE: ${invoice.invoiceNumber}*`,
+    `Date: ${invoice.invoiceDate.slice(0, 16).replace('T', ' ')}`,
+    `Customer: ${invoice.customerName}`,
+    invoice.customerMobile ? `Mobile: ${invoice.customerMobile}` : '',
+    `Handled by: ${staffName}`,
+    `Status: ${invoice.status}`,
+    '------------------------',
+  ].filter(Boolean);
+
+  if (items.length > 0) {
+    lines.push('*Services:*');
+    items.forEach((it, idx) => {
+      lines.push(
+        `${idx + 1}. ${it.serviceNameEn} (x${it.quantity}) — QAR ${formatNumber(it.lineTotal)}`
+      );
+    });
+    lines.push('------------------------');
+  }
+
+  const serviceRev = Math.max(
+    0,
+    invoice.subtotalServiceCharge + invoice.subtotalAdditionalCharge - invoice.totalDiscount
+  );
+
+  lines.push(`Gov Fee: ${formatQAR(invoice.subtotalGovFee)}`);
+  lines.push(`Service Fee: ${formatQAR(serviceRev)}`);
+  if (invoice.totalDiscount > 0) {
+    lines.push(`Discount: - ${formatQAR(invoice.totalDiscount)}`);
+  }
+  lines.push(`*Total: ${formatQAR(invoice.totalAmount)}*`);
+  lines.push(`Paid: ${formatQAR(invoice.paidAmount)}`);
+  lines.push(`Due: ${formatQAR(invoice.dueAmount)}`);
+  if (invoice.notes) {
+    lines.push(`Note: ${invoice.notes}`);
+  }
+  lines.push('------------------------');
+  lines.push(settings.thermalFooterNote || 'Thank you for your business!');
+
+  return lines.join('\n');
+}
+
+export function buildInvoiceWhatsAppUrl(phone: string, message: string): string {
+  const digits = normalizeWhatsAppPhone(phone);
+  return digits
+    ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+

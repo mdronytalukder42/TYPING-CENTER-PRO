@@ -16,6 +16,7 @@ import {
   createInvoiceAtomicRpc,
   createStaffAtomicRpc,
   createStaffWithLoginNoEmailRpc,
+  deleteInvoiceAtomicRpc,
   deleteServiceRow,
   fetchFullDatabaseState,
   fetchUserProfile,
@@ -44,6 +45,7 @@ import {
   updateApplicationStatusRow,
   updateApplicationCardSettlementRpc,
   updateCustomerRow,
+  updateInvoiceAtomicRpc,
   updateOnlinePaymentStatusRow,
   updateOwnEmailRow,
   updateServiceRow,
@@ -107,6 +109,16 @@ export interface CreateInvoicePayload {
   payments: PosPaymentSplitInput[];
   saveAsDraft?: boolean;
   notes?: string;
+}
+
+export interface UpdateInvoicePayload {
+  invoiceId: string;
+  customerName: string;
+  customerMobile: string;
+  customerQid?: string;
+  notes?: string;
+  assignedStaffId?: string;
+  items: PosLineInput[];
 }
 
 export interface ActionResult {
@@ -229,6 +241,8 @@ interface AppContextValue {
   createInvoice: (payload: CreateInvoicePayload) => Promise<ActionResult>;
   finalizeDraftInvoice: (invoiceId: string, payments: PosPaymentSplitInput[]) => Promise<ActionResult>;
   recordInvoicePayment: (invoiceId: string, payment: PosPaymentSplitInput) => Promise<ActionResult>;
+  updateInvoice: (payload: UpdateInvoicePayload) => Promise<ActionResult>;
+  deleteInvoice: (invoiceId: string, reason?: string) => Promise<ActionResult>;
   refundInvoice: (invoiceId: string, reason: string) => Promise<ActionResult>;
   // Staff Cash
   recordCashEntry: (params: {
@@ -1357,6 +1371,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateInvoice = async (payload: UpdateInvoicePayload): Promise<ActionResult> => {
+    if (!currentUser) return notify('error', 'Not authenticated.');
+    if (!payload.items.length) return notify('error', 'At least one service item is required.');
+    try {
+      await updateInvoiceAtomicRpc({
+        invoiceId: payload.invoiceId,
+        customerName: payload.customerName.trim(),
+        customerMobile: payload.customerMobile.trim(),
+        customerQid: payload.customerQid?.trim() || undefined,
+        notes: payload.notes?.trim() || undefined,
+        assignedStaffId: payload.assignedStaffId || undefined,
+        items: payload.items.map((it) => ({
+          serviceId: it.serviceId,
+          categoryId: it.categoryId,
+          serviceNameEn: it.serviceNameEn.trim(),
+          serviceNameAr: it.serviceNameAr.trim() || it.serviceNameEn.trim(),
+          isCustomService: it.isCustomService,
+          quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+          governmentFee: Math.max(0, Number(it.governmentFee) || 0),
+          serviceCharge: Math.max(0, Number(it.serviceCharge) || 0),
+          additionalCharge: Math.max(0, Number(it.additionalCharge) || 0),
+          discount: Math.max(0, Number(it.discount) || 0),
+          commissionPerUnit: Math.max(0, Number(it.commissionPerUnit) || 0),
+          notes: it.notes?.trim() || undefined,
+        })),
+      });
+      await refreshData();
+      return notify('success', 'Invoice updated successfully.');
+    } catch (err) {
+      const msg = errMessage(err, 'Failed to update invoice.');
+      if (msg.includes('update_invoice_atomic') || msg.includes('PGRST202')) {
+        return notify(
+          'error',
+          'Run supabase/migrations/007_invoice_edit_delete.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
+    }
+  };
+
+  const deleteInvoice = async (invoiceId: string, reason = 'Deleted from Sales Management'): Promise<ActionResult> => {
+    if (!currentUser) return notify('error', 'Not authenticated.');
+    try {
+      await deleteInvoiceAtomicRpc(invoiceId, reason);
+      await refreshData();
+      return notify('success', 'Invoice deleted and payments reversed in ledger.');
+    } catch (err) {
+      const msg = errMessage(err, 'Failed to delete invoice.');
+      if (msg.includes('delete_invoice_atomic') || msg.includes('PGRST202')) {
+        return notify(
+          'error',
+          'Run supabase/migrations/007_invoice_edit_delete.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
+    }
+  };
+
   const refundInvoice = async (invoiceId: string, reason: string): Promise<ActionResult> => {
     if (!isOpsUser) {
       return notify('error', 'Only Owner, Admin, or Manager can authorize an invoice refund.');
@@ -1866,6 +1938,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createInvoice,
     finalizeDraftInvoice,
     recordInvoicePayment,
+    updateInvoice,
+    deleteInvoice,
     refundInvoice,
     recordCashEntry,
     reverseCashTransaction,

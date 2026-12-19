@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Printer, Receipt, RotateCcw } from 'lucide-react';
+import { Download, MessageCircle, Printer, Receipt, RotateCcw } from 'lucide-react';
 import { Modal, StatusLabel } from '../ui/Primitives';
 import { useApp } from '../../context/AppContext';
 import { Invoice, PaymentMethodType } from '../../types/database';
-import { exportInvoicePDF, formatDateTime, formatQAR } from '../../utils/formatters';
+import {
+  buildInvoiceWhatsAppMessage,
+  buildInvoiceWhatsAppUrl,
+  exportInvoicePDF,
+  formatDateTime,
+  formatQAR,
+} from '../../utils/formatters';
 
 export const InvoiceDocumentModal: React.FC<{
   invoice: Invoice | null;
@@ -96,6 +102,18 @@ export const InvoiceDocumentModal: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={buildInvoiceWhatsAppUrl(
+              invoice.customerMobile,
+              buildInvoiceWhatsAppMessage(invoice, items, staffName, db.settings)
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1.5"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>WhatsApp</span>
+          </a>
           <button
             type="button"
             onClick={() => exportInvoicePDF(invoice, items, staff?.fullName ?? 'Staff', db.settings)}
@@ -107,7 +125,7 @@ export const InvoiceDocumentModal: React.FC<{
           <button
             type="button"
             onClick={handlePrint}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#14532D] hover:bg-[#16A34A] rounded-lg inline-flex items-center gap-1.5"
           >
             {viewMode === 'a4' ? <Printer className="w-3.5 h-3.5" /> : <Receipt className="w-3.5 h-3.5" />}
             <span>{viewMode === 'a4' ? t.printA4 : t.printThermal}</span>
