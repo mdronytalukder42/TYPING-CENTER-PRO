@@ -16,13 +16,19 @@ import {
 import { EmptyState, Modal, PageHeader, SearchInput, StatusLabel } from '../components/ui/Primitives';
 import { ROLE_MODULES, useApp } from '../context/AppContext';
 import { CompensationType, StaffMember, UserRole } from '../types/database';
-import { formatDisplayLoginId, generateRandomUsername, normalizeLoginId } from '../utils/authId';
+import {
+  buildStaffAuthEmail,
+  formatDisplayLoginId,
+  generateRandomUsername,
+  isInternalLoginId,
+} from '../utils/authId';
 import { exportToExcel, formatDateOnly, formatQAR, parseExcelOrCsvFile } from '../utils/formatters';
 
 interface WhatsAppCredsState {
   fullName: string;
   phone: string;
   email: string;
+  authEmail?: string;
   password: string;
   role: UserRole;
   emailConfirmationNeeded?: boolean;
@@ -173,6 +179,9 @@ export const StaffManagementPage: React.FC = () => {
       `Login URL: ${loginUrl}`,
       `Login Username / ID: ${formatDisplayLoginId(creds.email)}`,
     ];
+    if (creds.authEmail && creds.authEmail !== formatDisplayLoginId(creds.email)) {
+      lines.push(`Direct Login Email: ${creds.authEmail}`);
+    }
     if (creds.password) {
       lines.push(`Password: ${creds.password}`);
     }
@@ -206,7 +215,7 @@ export const StaffManagementPage: React.FC = () => {
         ? 0
         : Math.max(0, Math.min(100, Number(commissionRate) || 0));
 
-    const cleanEmail = normalizeLoginId(email);
+    const cleanEmail = buildStaffAuthEmail(email, currentUser?.email);
     const displayLoginId = formatDisplayLoginId(cleanEmail || email);
     const cleanPhone = phone.trim();
     const cleanPassword = loginPassword.trim();
@@ -241,6 +250,7 @@ export const StaffManagementPage: React.FC = () => {
           fullName: payload.fullName,
           phone: cleanPhone,
           email: displayLoginId,
+          authEmail: isInternalLoginId(cleanEmail) ? cleanEmail : undefined,
           password: cleanPassword,
           role,
           emailConfirmationNeeded: res.emailConfirmationNeeded,
@@ -452,6 +462,7 @@ export const StaffManagementPage: React.FC = () => {
                               fullName: s.fullName,
                               phone: s.phone,
                               email: formatDisplayLoginId(s.email),
+                              authEmail: isInternalLoginId(s.email) ? s.email : undefined,
                               password: '',
                               role: s.role,
                             })

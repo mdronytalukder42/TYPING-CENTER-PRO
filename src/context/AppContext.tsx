@@ -48,7 +48,7 @@ import {
   updateStaffRow,
   writeAuditRow,
 } from '../services/supabaseDb';
-import { formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
+import { buildStaffAuthEmail, formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
 import {
   ApplicationStatus,
   BankAccount,
@@ -552,9 +552,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isSupabaseConfigured || !supabase) {
       return notify('error', 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
     }
-    const cleanEmail = normalizeLoginId(email);
-    if (!cleanEmail || !password) {
+    const rawInput = email.trim().toLowerCase();
+    if (!rawInput || !password) {
       return notify('error', 'Username/email and password are required.');
+    }
+
+    let cleanEmail = rawInput;
+    if (!rawInput.includes('@')) {
+      const slug = rawInput.replace(/[^a-z0-9._-]/g, '');
+      if (!slug) {
+        return notify('error', 'Enter a valid username or email address.');
+      }
+      let resolved: string | null = null;
+      try {
+        const { data: rpcEmail, error: rpcErr } = await supabase.rpc('resolve_login_email', {
+          p_identifier: slug,
+        });
+        if (!rpcErr && typeof rpcEmail === 'string' && rpcEmail.includes('@')) {
+          resolved = rpcEmail.trim().toLowerCase();
+        }
+      } catch {
+        // Fallback if migration 004_username_login.sql has not been executed yet
+      }
+      cleanEmail = resolved ?? normalizeLoginId(slug);
     }
 
     manualAuthInFlightRef.current = true;
@@ -1000,11 +1020,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!data.fullName.trim() || !data.email.trim() || !data.phone.trim()) {
       return notify('error', 'Name, phone, and login username are required.');
     }
-    const cleanEmail = normalizeLoginId(data.email);
+    const cleanEmail = buildStaffAuthEmail(data.email, currentUser?.email);
     if (!cleanEmail) {
       return notify('error', 'Enter a valid username (letters/numbers) or email.');
     }
-    if (db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
+    const displayId = formatDisplayLoginId(cleanEmail).toLowerCase();
+    if (
+      db.staff.some(
+        (s) =>
+          s.email.toLowerCase() === cleanEmail ||
+          formatDisplayLoginId(s.email).toLowerCase() === displayId
+      )
+    ) {
       return notify(
         'error',
         `A staff account with login ID "${formatDisplayLoginId(cleanEmail)}" already exists.`
@@ -1065,7 +1092,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let emailConfirmationNeeded = false;
 
     try {
-      const normalizedEmail = data.email ? normalizeLoginId(data.email) : existing.email;
+      const normalizedEmail = data.email
+        ? buildStaffAuthEmail(data.email, currentUser?.email)
+        : existing.email;
       if (data.hasLoginAccount && !existingProfile && loginPassword) {
         if (loginPassword.length < 6) {
           return notify('error', 'Supabase login password must be at least 6 characters.');
@@ -1114,7 +1143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let imported = 0;
     const errors: string[] = [];
     for (const row of rows) {
-      const cleanEmail = normalizeLoginId(row.email);
+      const cleanEmail = buildStaffAuthEmail(row.email, currentUser?.email);
       if (!cleanEmail || db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
         errors.push(`${formatDisplayLoginId(cleanEmail || row.email)} (duplicate/invalid)`);
         continue;
