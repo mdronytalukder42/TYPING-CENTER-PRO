@@ -9,11 +9,13 @@ import {
   testSupabaseConnection,
 } from '../lib/supabase';
 import {
+  attachStaffLoginNoEmailRpc,
   bootstrapFirstOwnerRpc,
   checkOwnerAccountExists,
   createApplicationRpc,
   createInvoiceAtomicRpc,
   createStaffAtomicRpc,
+  createStaffWithLoginNoEmailRpc,
   deleteServiceRow,
   fetchFullDatabaseState,
   fetchUserProfile,
@@ -48,7 +50,7 @@ import {
   updateStaffRow,
   writeAuditRow,
 } from '../services/supabaseDb';
-import { buildStaffAuthEmail, formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
+import { formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
 import {
   ApplicationStatus,
   BankAccount,
@@ -1020,7 +1022,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!data.fullName.trim() || !data.email.trim() || !data.phone.trim()) {
       return notify('error', 'Name, phone, and login username are required.');
     }
-    const cleanEmail = buildStaffAuthEmail(data.email, currentUser?.email);
+    const cleanEmail = normalizeLoginId(data.email);
     if (!cleanEmail) {
       return notify('error', 'Enter a valid username (letters/numbers) or email.');
     }
@@ -1038,37 +1040,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     }
     if (data.hasLoginAccount && (!loginPassword || loginPassword.length < 6)) {
-      return notify('error', 'Supabase login password must be at least 6 characters.');
+      return notify('error', 'Login password must be at least 6 characters.');
     }
 
     try {
-      let profileId: string | null = null;
-      let emailConfirmationNeeded = false;
+      let staffId: string;
       if (data.hasLoginAccount && loginPassword) {
-        const ephemeral = createEphemeralAuthClient();
-        if (!ephemeral) return notify('error', 'Supabase is not configured.');
-        const { data: authData, error: authErr } = await ephemeral.auth.signUp({
-          email: cleanEmail,
-          password: loginPassword,
-          options: { data: { full_name: data.fullName.trim() } },
-        });
-        if (authErr || !authData.user) {
-          return notify('error', authErr?.message ?? 'Unable to create Supabase login account.');
+        try {
+          staffId = await createStaffWithLoginNoEmailRpc({
+            data: { ...data, email: cleanEmail },
+            password: loginPassword,
+            assignedPermissions: assignedPermissions ?? [],
+          });
+        } catch (rpcErr) {
+          const msg = errMessage(rpcErr, '');
+          if (
+            msg.includes('Could not find the function') ||
+            msg.includes('create_staff_with_login_atomic') ||
+            msg.includes('PGRST202')
+          ) {
+            return notify(
+              'error',
+              'One-time setup required: run supabase/migrations/004_username_login.sql in Supabase SQL Editor to create unlimited username-only staff accounts without any email.'
+            );
+          }
+          throw rpcErr;
         }
-        profileId = authData.user.id;
-        emailConfirmationNeeded = Boolean(authData.user && !authData.session);
+      } else {
+        staffId = await createStaffAtomicRpc({
+          profileId: null,
+          data: { ...data, email: cleanEmail },
+          assignedPermissions: assignedPermissions ?? [],
+        });
       }
-
-      const staffId = await createStaffAtomicRpc({
-        profileId,
-        data: { ...data, email: cleanEmail },
-        assignedPermissions: assignedPermissions ?? [],
-      });
       await refreshData();
       return {
-        ...notify('success', `Staff member ${data.fullName} saved with dedicated cash ledger.`),
+        ...notify(
+          'success',
+          `Staff "${data.fullName}" created (Login ID: ${formatDisplayLoginId(cleanEmail)}).`
+        ),
         id: staffId,
-        emailConfirmationNeeded,
+        emailConfirmationNeeded: false,
       };
     } catch (err) {
       return notify('error', errMessage(err, 'Failed to add staff member.'));
@@ -1088,29 +1100,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!existing) return notify('error', 'Staff not found.');
 
     const existingProfile = db.profiles.find((p) => p.staffId === id);
-    let newProfileId: string | null = null;
-    let emailConfirmationNeeded = false;
 
     try {
-      const normalizedEmail = data.email
-        ? buildStaffAuthEmail(data.email, currentUser?.email)
-        : existing.email;
+      const normalizedEmail = data.email ? normalizeLoginId(data.email) : existing.email;
       if (data.hasLoginAccount && !existingProfile && loginPassword) {
         if (loginPassword.length < 6) {
-          return notify('error', 'Supabase login password must be at least 6 characters.');
+          return notify('error', 'Login password must be at least 6 characters.');
         }
-        const ephemeral = createEphemeralAuthClient();
-        if (!ephemeral) return notify('error', 'Supabase is not configured.');
-        const { data: authData, error: authErr } = await ephemeral.auth.signUp({
-          email: normalizedEmail,
-          password: loginPassword,
-          options: { data: { full_name: (data.fullName ?? existing.fullName).trim() } },
-        });
-        if (authErr || !authData.user) {
-          return notify('error', authErr?.message ?? 'Unable to create Supabase login account.');
+        try {
+          await attachStaffLoginNoEmailRpc({
+            staffId: id,
+            usernameEmail: normalizedEmail,
+            password: loginPassword,
+            assignedPermissions: assignedPermissions ?? [],
+          });
+        } catch (rpcErr) {
+          const msg = errMessage(rpcErr, '');
+          if (
+            msg.includes('Could not find the function') ||
+            msg.includes('attach_staff_login_atomic') ||
+            msg.includes('PGRST202')
+          ) {
+            return notify(
+              'error',
+              'One-time setup required: run supabase/migrations/004_username_login.sql in Supabase SQL Editor to enable zero-email username login.'
+            );
+          }
+          throw rpcErr;
         }
-        newProfileId = authData.user.id;
-        emailConfirmationNeeded = Boolean(authData.user && !authData.session);
       }
 
       await updateStaffRow(
@@ -1119,13 +1136,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         existing,
         { ...data, ...(data.email ? { email: normalizedEmail } : {}) },
         assignedPermissions,
-        newProfileId
+        null
       );
       await refreshData();
       return {
         ...notify('success', 'Staff profile updated.'),
         id,
-        emailConfirmationNeeded,
+        emailConfirmationNeeded: false,
       };
     } catch (err) {
       return notify('error', errMessage(err, 'Failed to update staff profile.'));
@@ -1143,7 +1160,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let imported = 0;
     const errors: string[] = [];
     for (const row of rows) {
-      const cleanEmail = buildStaffAuthEmail(row.email, currentUser?.email);
+      const cleanEmail = normalizeLoginId(row.email);
       if (!cleanEmail || db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
         errors.push(`${formatDisplayLoginId(cleanEmail || row.email)} (duplicate/invalid)`);
         continue;

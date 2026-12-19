@@ -1,7 +1,7 @@
 export const INTERNAL_LOGIN_DOMAIN = '1234.com';
 
 /**
- * Extracts the tag from a plus-alias email (e.g. "owner+staff9560@gmail.com" -> "staff9560"),
+ * Extracts the tag from a legacy plus-alias email (e.g. "owner+staff9560@gmail.com" -> "staff9560"),
  * or returns null for normal emails.
  */
 export function extractUsernameAlias(emailOrId: string): string | null {
@@ -16,8 +16,9 @@ export function extractUsernameAlias(emailOrId: string): string | null {
 }
 
 /**
- * Strips whitespace and maps plain staff usernames (e.g. "staff9560", "admin")
- * to an internal fallback Supabase Auth email format while leaving real emails untouched.
+ * Strips whitespace and maps plain staff usernames (e.g. "staff7383", "admin")
+ * to an internal Supabase Auth identifier while leaving real emails untouched.
+ * No email is ever sent because staff accounts are created directly via PostgreSQL RPC.
  */
 export function normalizeLoginId(raw: string): string {
   const cleaned = raw.trim().toLowerCase();
@@ -29,37 +30,8 @@ export function normalizeLoginId(raw: string): string {
 }
 
 /**
- * Builds a real RFC-valid email address for Supabase Auth signup when creating
- * staff with a plain username (no email entered).
- * Uses a Gmail/domain plus-alias derived from the Owner's real email (e.g.
- * "mdronytalukder42+staff9560@gmail.com") so Supabase Auth's strict email/MX
- * validation never rejects fake domains like "@1234.com".
- */
-export function buildStaffAuthEmail(raw: string, ownerBaseEmail?: string | null): string {
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned) return '';
-  if (cleaned.includes('@')) return cleaned;
-
-  const slug = cleaned.replace(/[^a-z0-9._-]/g, '');
-  if (!slug) return '';
-
-  const base = (ownerBaseEmail ?? '').trim().toLowerCase();
-  const baseAt = base.indexOf('@');
-  if (baseAt > 0 && !base.endsWith(`@${INTERNAL_LOGIN_DOMAIN}`)) {
-    const rawLocal = base.slice(0, baseAt);
-    const localBase = rawLocal.includes('+') ? rawLocal.slice(0, rawLocal.indexOf('+')) : rawLocal;
-    const domain = base.slice(baseAt + 1);
-    if (localBase && domain.includes('.')) {
-      return `${localBase}+${slug}@${domain}`;
-    }
-  }
-
-  return `${slug}@${INTERNAL_LOGIN_DOMAIN}`;
-}
-
-/**
- * Displays a clean username for internal accounts (stripping @1234.com or owner+tag@... alias),
- * while showing normal real email addresses in full.
+ * Displays a clean username for internal accounts (stripping @1234.com or legacy +tag alias),
+ * while showing real owner/staff email addresses in full.
  */
 export function formatDisplayLoginId(emailOrId: string): string {
   const cleaned = (emailOrId || '').trim();
@@ -75,7 +47,7 @@ export function formatDisplayLoginId(emailOrId: string): string {
 }
 
 /**
- * Returns true if the stored identifier represents a staff username alias or internal login ID.
+ * Returns true if the stored identifier uses an internal non-inbox login ID.
  */
 export function isInternalLoginId(emailOrId: string): boolean {
   const cleaned = (emailOrId || '').trim().toLowerCase();
@@ -84,7 +56,7 @@ export function isInternalLoginId(emailOrId: string): boolean {
 }
 
 /**
- * Generates a unique random staff username (no email needed), e.g. "rony4821" or "staff7392".
+ * Generates a unique random staff username (no email needed), e.g. "rony4821" or "staff7383".
  */
 export function generateRandomUsername(fullName?: string, existingIds: string[] = []): string {
   const taken = new Set(existingIds.map((id) => formatDisplayLoginId(id).toLowerCase()));

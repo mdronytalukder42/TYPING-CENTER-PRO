@@ -813,6 +813,49 @@ export async function createStaffAtomicRpc(params: {
   return String(data);
 }
 
+export async function createStaffWithLoginNoEmailRpc(params: {
+  data: Omit<StaffMember, 'id' | 'employeeCode' | 'createdAt'>;
+  password: string;
+  assignedPermissions?: string[];
+}): Promise<string> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('create_staff_with_login_atomic', {
+    p_full_name: params.data.fullName,
+    p_full_name_ar: params.data.fullNameAr || params.data.fullName,
+    p_phone: params.data.phone,
+    p_username_email: params.data.email.trim().toLowerCase(),
+    p_password: params.password,
+    p_qid_number: params.data.qidNumber || null,
+    p_position: params.data.position || 'Typing Staff',
+    p_position_ar: params.data.positionAr || 'موظف طباعة',
+    p_role_code: params.data.role,
+    p_joining_date: params.data.joiningDate || new Date().toISOString().slice(0, 10),
+    p_compensation_type: params.data.compensationType,
+    p_basic_salary: params.data.basicSalary,
+    p_commission_rate: params.data.commissionRate,
+    p_assigned_permissions: params.assignedPermissions ?? [],
+  });
+  if (error) throw error;
+  return String(data);
+}
+
+export async function attachStaffLoginNoEmailRpc(params: {
+  staffId: string;
+  usernameEmail: string;
+  password: string;
+  assignedPermissions?: string[];
+}): Promise<string> {
+  const client = requireClient();
+  const { data, error } = await client.rpc('attach_staff_login_atomic', {
+    p_staff_id: params.staffId,
+    p_username_email: params.usernameEmail.trim().toLowerCase(),
+    p_password: params.password,
+    p_assigned_permissions: params.assignedPermissions ?? [],
+  });
+  if (error) throw error;
+  return String(data);
+}
+
 export async function updateStaffRow(
   actor: Profile,
   id: string,
