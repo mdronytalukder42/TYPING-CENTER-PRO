@@ -342,6 +342,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {t.language}
             </button>
 
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-[#DC2626] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+              title={t.signOut}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">{t.signOut}</span>
+            </button>
+
             <NavLink
               to="/pos"
               className="px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0"

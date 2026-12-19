@@ -743,19 +743,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const verifier = createEphemeralAuthClient();
       if (!verifier) return notify('error', 'Supabase is not configured.');
-      const { error: verifyErr } = await verifier.auth.signInWithPassword({
+      const { data: verifyData, error: verifyErr } = await verifier.auth.signInWithPassword({
         email: currentUser.email,
         password: currentPassword,
       });
-      if (verifyErr) {
+      if (verifyErr || !verifyData.session) {
         return notify('error', 'Current password is incorrect.');
       }
 
-      const { error: updateErr } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-      if (updateErr) {
-        return notify('error', updateErr.message);
+      manualAuthInFlightRef.current = true;
+      try {
+        await supabase.auth.setSession({
+          access_token: verifyData.session.access_token,
+          refresh_token: verifyData.session.refresh_token,
+        });
+        const { error: updateErr } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+        if (updateErr) {
+          return notify('error', updateErr.message);
+        }
+      } finally {
+        manualAuthInFlightRef.current = false;
       }
 
       try {
@@ -797,23 +806,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const verifier = createEphemeralAuthClient();
       if (!verifier) return notify('error', 'Supabase is not configured.');
-      const { error: verifyErr } = await verifier.auth.signInWithPassword({
+      const { data: verifyData, error: verifyErr } = await verifier.auth.signInWithPassword({
         email: currentUser.email,
         password: currentPassword,
       });
-      if (verifyErr) {
+      if (verifyErr || !verifyData.session) {
         return notify('error', 'Current password is incorrect.');
       }
 
-      const { data, error: updateErr } = await supabase.auth.updateUser({
-        email: cleanNewEmail,
-      });
-      if (updateErr) {
-        return notify('error', updateErr.message);
+      let updatedUserData: { email?: string; new_email?: string } | null = null;
+      manualAuthInFlightRef.current = true;
+      try {
+        await supabase.auth.setSession({
+          access_token: verifyData.session.access_token,
+          refresh_token: verifyData.session.refresh_token,
+        });
+        const { data, error: updateErr } = await supabase.auth.updateUser({
+          email: cleanNewEmail,
+        });
+        if (updateErr) {
+          return notify('error', updateErr.message);
+        }
+        updatedUserData = data.user;
+      } finally {
+        manualAuthInFlightRef.current = false;
       }
 
-      const pendingNewEmail = data.user?.new_email?.trim().toLowerCase();
-      const confirmedEmail = data.user?.email?.trim().toLowerCase();
+      const pendingNewEmail = updatedUserData?.new_email?.trim().toLowerCase();
+      const confirmedEmail = updatedUserData?.email?.trim().toLowerCase();
       if (pendingNewEmail && pendingNewEmail !== confirmedEmail) {
         return {
           ...notify(
