@@ -872,6 +872,36 @@ export async function updateStaffRow(
   await writeAuditRow(actor, 'STAFF_UPDATED', 'staff', id, existing as unknown as Record<string, unknown>, staffUpdate);
 }
 
+export async function updateOwnEmailRow(
+  actor: Profile,
+  newEmail: string
+): Promise<void> {
+  const client = requireClient();
+  const cleanEmail = newEmail.trim().toLowerCase();
+  const { error: profErr } = await client
+    .from('profiles')
+    .update({ email: cleanEmail })
+    .eq('id', actor.id);
+  if (profErr) throw profErr;
+
+  if (actor.staffId) {
+    const { error: staffErr } = await client
+      .from('staff')
+      .update({ email: cleanEmail })
+      .eq('id', actor.staffId);
+    if (staffErr) throw staffErr;
+  }
+
+  await writeAuditRow(
+    actor,
+    'STAFF_UPDATED',
+    'profiles',
+    actor.id,
+    { email: actor.email },
+    { email: cleanEmail, event: 'EMAIL_CHANGED' }
+  );
+}
+
 export async function insertServiceRow(
   actor: Profile,
   data: Omit<ServiceItem, 'id' | 'defaultPrice' | 'createdAt'>

@@ -42,11 +42,13 @@ import {
   updateApplicationStatusRow,
   updateCustomerRow,
   updateOnlinePaymentStatusRow,
+  updateOwnEmailRow,
   updateServiceRow,
   updateSettingsRow,
   updateStaffRow,
   writeAuditRow,
 } from '../services/supabaseDb';
+import { formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
 import {
   ApplicationStatus,
   BankAccount,
@@ -187,6 +189,7 @@ interface AppContextValue {
   passwordRecoveryMode: boolean;
   clearPasswordRecoveryMode: () => void;
   changeMyPassword: (currentPassword: string, newPassword: string) => Promise<ActionResult>;
+  changeMyEmail: (newEmail: string, currentPassword: string) => Promise<ActionResult>;
   resetPasswordFromSession: (newPassword: string) => Promise<ActionResult>;
   sendPasswordResetEmail: (email: string) => Promise<ActionResult>;
   exportBackupJson: () => Promise<void>;
@@ -458,11 +461,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setDb(createEmptyDatabaseState());
             notify('error', 'Your account has been deactivated by Admin/Owner.');
           } else {
-            setCurrentUser(profile);
+            let activeProfile = profile;
+            if (
+              userEmail &&
+              userEmail.trim().toLowerCase() !== profile.email.trim().toLowerCase()
+            ) {
+              const syncedEmail = userEmail.trim().toLowerCase();
+              try {
+                await updateOwnEmailRow(profile, syncedEmail);
+                activeProfile = { ...profile, email: syncedEmail };
+              } catch {
+                activeProfile = { ...profile, email: syncedEmail };
+              }
+            }
+            setCurrentUser(activeProfile);
             setNeedsOwnerBootstrap(false);
             setPendingAuthEmail(null);
             setOwnerExists(true);
-            await loadWorkspaceForProfile(profile);
+            await loadWorkspaceForProfile(activeProfile);
           }
         } else {
           const exists = await checkOwnerAccountExists();
@@ -536,9 +552,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isSupabaseConfigured || !supabase) {
       return notify('error', 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
     }
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = normalizeLoginId(email);
     if (!cleanEmail || !password) {
-      return notify('error', 'Email and password are required.');
+      return notify('error', 'Username/email and password are required.');
     }
 
     manualAuthInFlightRef.current = true;
@@ -550,7 +566,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (error || !data.user) {
         setAuthLoading(false);
-        return notify('error', error?.message ?? 'Invalid email or password.');
+        return notify('error', error?.message ?? 'Invalid username/email or password.');
       }
 
       const profile = await fetchUserProfile(data.user.id);
@@ -760,6 +776,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const changeMyEmail = async (
+    newEmail: string,
+    currentPassword: string
+  ): Promise<ActionResult> => {
+    if (!supabase || !currentUser || !isSupabaseConfigured) {
+      return notify('error', 'You must be signed in to change your email.');
+    }
+    const cleanNewEmail = newEmail.trim().toLowerCase();
+    if (!cleanNewEmail || !cleanNewEmail.includes('@') || !cleanNewEmail.includes('.')) {
+      return notify('error', 'Please enter a valid email address.');
+    }
+    if (cleanNewEmail === currentUser.email.trim().toLowerCase()) {
+      return notify('error', 'New email must be different from your current email.');
+    }
+    if (!currentPassword) {
+      return notify('error', 'Enter your current password to confirm this change.');
+    }
+
+    try {
+      const verifier = createEphemeralAuthClient();
+      if (!verifier) return notify('error', 'Supabase is not configured.');
+      const { error: verifyErr } = await verifier.auth.signInWithPassword({
+        email: currentUser.email,
+        password: currentPassword,
+      });
+      if (verifyErr) {
+        return notify('error', 'Current password is incorrect.');
+      }
+
+      const { data, error: updateErr } = await supabase.auth.updateUser({
+        email: cleanNewEmail,
+      });
+      if (updateErr) {
+        return notify('error', updateErr.message);
+      }
+
+      const pendingNewEmail = data.user?.new_email?.trim().toLowerCase();
+      const confirmedEmail = data.user?.email?.trim().toLowerCase();
+      if (pendingNewEmail && pendingNewEmail !== confirmedEmail) {
+        return {
+          ...notify(
+            'success',
+            `Confirmation link sent to ${cleanNewEmail}. Click it to complete the email change.`
+          ),
+          emailConfirmationNeeded: true,
+        };
+      }
+
+      await updateOwnEmailRow(currentUser, cleanNewEmail);
+      const updatedUser = { ...currentUser, email: cleanNewEmail };
+      setCurrentUser(updatedUser);
+      await loadWorkspaceForProfile(updatedUser);
+      return {
+        ...notify('success', `Login email updated to ${cleanNewEmail}.`),
+        emailConfirmationNeeded: false,
+      };
+    } catch (err) {
+      return notify('error', errMessage(err, 'Failed to update email address.'));
+    }
+  };
+
   const resetPasswordFromSession = async (newPassword: string): Promise<ActionResult> => {
     if (!currentUser || !supabase || !isSupabaseConfigured) {
       return notify('error', 'Authentication required.');
@@ -901,11 +978,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return notify('error', 'Only Owner, Admin, or Manager can add staff.');
     }
     if (!data.fullName.trim() || !data.email.trim() || !data.phone.trim()) {
-      return notify('error', 'Name, phone, and email are required.');
+      return notify('error', 'Name, phone, and login username are required.');
     }
-    const cleanEmail = data.email.trim().toLowerCase();
+    const cleanEmail = normalizeLoginId(data.email);
+    if (!cleanEmail) {
+      return notify('error', 'Enter a valid username (letters/numbers) or email.');
+    }
     if (db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
-      return notify('error', 'A staff account with this email already exists.');
+      return notify(
+        'error',
+        `A staff account with login ID "${formatDisplayLoginId(cleanEmail)}" already exists.`
+      );
     }
     if (data.hasLoginAccount && (!loginPassword || loginPassword.length < 6)) {
       return notify('error', 'Supabase login password must be at least 6 characters.');
@@ -931,7 +1014,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const staffId = await createStaffAtomicRpc({
         profileId,
-        data,
+        data: { ...data, email: cleanEmail },
         assignedPermissions: assignedPermissions ?? [],
       });
       await refreshData();
@@ -962,15 +1045,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let emailConfirmationNeeded = false;
 
     try {
+      const normalizedEmail = data.email ? normalizeLoginId(data.email) : existing.email;
       if (data.hasLoginAccount && !existingProfile && loginPassword) {
         if (loginPassword.length < 6) {
           return notify('error', 'Supabase login password must be at least 6 characters.');
         }
         const ephemeral = createEphemeralAuthClient();
         if (!ephemeral) return notify('error', 'Supabase is not configured.');
-        const cleanEmail = (data.email ?? existing.email).trim().toLowerCase();
         const { data: authData, error: authErr } = await ephemeral.auth.signUp({
-          email: cleanEmail,
+          email: normalizedEmail,
           password: loginPassword,
           options: { data: { full_name: (data.fullName ?? existing.fullName).trim() } },
         });
@@ -981,7 +1064,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         emailConfirmationNeeded = Boolean(authData.user && !authData.session);
       }
 
-      await updateStaffRow(currentUser, id, existing, data, assignedPermissions, newProfileId);
+      await updateStaffRow(
+        currentUser,
+        id,
+        existing,
+        { ...data, ...(data.email ? { email: normalizedEmail } : {}) },
+        assignedPermissions,
+        newProfileId
+      );
       await refreshData();
       return {
         ...notify('success', 'Staff profile updated.'),
@@ -1004,9 +1094,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let imported = 0;
     const errors: string[] = [];
     for (const row of rows) {
-      const cleanEmail = row.email.trim().toLowerCase();
-      if (db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
-        errors.push(`${cleanEmail} (duplicate)`);
+      const cleanEmail = normalizeLoginId(row.email);
+      if (!cleanEmail || db.staff.some((s) => s.email.toLowerCase() === cleanEmail)) {
+        errors.push(`${formatDisplayLoginId(cleanEmail || row.email)} (duplicate/invalid)`);
         continue;
       }
       try {
@@ -1014,6 +1104,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           profileId: null,
           data: {
             ...row,
+            email: cleanEmail,
             hasLoginAccount: false,
           },
           assignedPermissions: [],
@@ -1613,6 +1704,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     passwordRecoveryMode,
     clearPasswordRecoveryMode: () => setPasswordRecoveryMode(false),
     changeMyPassword,
+    changeMyEmail,
     resetPasswordFromSession,
     sendPasswordResetEmail,
     exportBackupJson,

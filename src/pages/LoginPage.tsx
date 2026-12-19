@@ -402,23 +402,28 @@ export const LoginPage: React.FC = () => {
                     <p className="text-xs text-[#6B7280] mt-0.5">
                       {portal === 'ADMIN'
                         ? lang === 'ar'
-                          ? 'سجل الدخول كمالك أو مشرف أو مدير عمليات أو أمين صندوق.'
-                          : 'Sign in with Owner, Admin, Manager, or Cashier credentials (e.g. admin@1234.com).'
+                          ? 'سجل الدخول بالبريد الإلكتروني أو اسم المستخدم.'
+                          : 'Sign in with your Owner, Admin, Manager, or Cashier email or username.'
                         : lang === 'ar'
-                        ? 'سجل الدخول بحساب الموظف الذي أنشأه المدير.'
-                        : 'Sign in with the staff login ID/email and password created by Owner/Admin.'}
+                        ? 'سجل الدخول باسم المستخدم الذي أنشأه المدير (بدون بريد إلكتروني).'
+                        : 'Sign in with the login username/ID and password given by Owner/Admin.'}
                     </p>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#374151] mb-1">{t.email}</label>
+                    <label className="block text-xs font-semibold text-[#374151] mb-1">
+                      {portal === 'ADMIN'
+                        ? lang === 'ar'
+                          ? 'البريد الإلكتروني / اسم المستخدم'
+                          : 'Email / Username'
+                        : t.auth.loginUsername}
+                    </label>
                     <input
                       type="text"
-                      inputMode="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder={portal === 'ADMIN' ? 'admin@1234.com' : 'staff@1234.com'}
+                      placeholder={portal === 'ADMIN' ? 'owner@gmail.com or admin' : 'e.g. rony4821'}
                       className="w-full px-3.5 py-2.5 text-sm border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#16A34A]"
                     />
                   </div>

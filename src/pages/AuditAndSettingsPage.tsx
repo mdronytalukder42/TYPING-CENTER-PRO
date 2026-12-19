@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Database, Download, KeyRound, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Database, Download, KeyRound, Mail, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { ChangeEmailModal } from '../components/auth/ChangeEmailModal';
 import { ChangePasswordModal } from '../components/auth/ChangePasswordModal';
 import { EmptyState, PageHeader, SearchInput } from '../components/ui/Primitives';
 import { useApp } from '../context/AppContext';
@@ -94,6 +95,7 @@ export const SettingsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
 
   useEffect(() => {
     setForm(db.settings);
@@ -138,6 +140,10 @@ export const SettingsPage: React.FC = () => {
             <div>
               <label className="block text-xs font-semibold mb-1">Phone</label>
               <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg font-mono-num" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Company Email</label>
+              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="info@typingcenter.qa" className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg font-mono-num" />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Address (EN)</label>
@@ -216,10 +222,20 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="bg-white border border-[#E5E7EB] rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-bold text-[#14532D]">My Account &amp; Password</h3>
+            <h3 className="text-sm font-bold text-[#14532D]">My Account &amp; Security</h3>
             <p className="text-xs text-[#6B7280] font-mono-num truncate">
               {currentUser?.email}
             </p>
+            {currentUser?.role === 'OWNER' && (
+              <button
+                type="button"
+                onClick={() => setEmailOpen(true)}
+                className="w-full py-2 px-3 text-xs font-semibold text-[#14532D] bg-[#F7FAF7] border border-[#E5E7EB] hover:border-[#16A34A] rounded-lg inline-flex items-center justify-center gap-1.5"
+              >
+                <Mail className="w-4 h-4 text-[#16A34A]" />
+                <span>{t.auth.changeEmail}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPwOpen(true)}
@@ -247,6 +263,7 @@ export const SettingsPage: React.FC = () => {
         </div>
       </div>
 
+      <ChangeEmailModal open={emailOpen} onClose={() => setEmailOpen(false)} />
       <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
     </div>
   );

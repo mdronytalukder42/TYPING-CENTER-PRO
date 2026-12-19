@@ -159,6 +159,11 @@ export const translations = {
       copyCredentials: 'Copy Message',
       copied: 'Copied!',
       credentialsReady: 'Staff Login Ready — Send via WhatsApp',
+      changeEmail: 'Change Email Address',
+      newEmail: 'New Email Address',
+      updateEmail: 'Update Email',
+      loginUsername: 'Username / Login ID',
+      randomUsername: 'Random ID',
     },
   },
   ar: {
@@ -319,6 +324,11 @@ export const translations = {
       copyCredentials: 'نسخ الرسالة',
       copied: 'تم النسخ!',
       credentialsReady: 'بيانات دخول الموظف جاهزة — أرسلها عبر واتساب',
+      changeEmail: 'تغيير البريد الإلكتروني',
+      newEmail: 'البريد الإلكتروني الجديد',
+      updateEmail: 'تحديث البريد',
+      loginUsername: 'اسم المستخدم / معرّف الدخول',
+      randomUsername: 'معرّف عشوائي',
     },
   },
 } as const;
