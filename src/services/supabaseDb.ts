@@ -2,6 +2,7 @@ import { DEFAULT_EMPTY_SETTINGS, supabase } from '../lib/supabase';
 import {
   ApplicationCardPaymentStatus,
   ApplicationPaymentLog,
+  ApplicationPaymentMethod,
   ApplicationPaymentStatus,
   ApplicationStatus,
   ApplicationStatusHistoryItem,
@@ -422,9 +423,10 @@ function mapApplicationPayment(r: Record<string, unknown>): ApplicationPaymentLo
     id: String(r.id),
     applicationId: String(r.application_id),
     amount: num(r.amount),
-    method: (r.method as PaymentMethodType) ?? 'Cash',
+    method: (r.method as ApplicationPaymentMethod) ?? 'Cash',
     paidBy: String(r.paid_by ?? ''),
     collectedBy: String(r.collected_by ?? ''),
+    receivedByName: r.received_by_name ? String(r.received_by_name) : undefined,
     paidAt: String(r.paid_at ?? ''),
     postedToLedger: Boolean(r.posted_to_ledger),
     note: r.note ? String(r.note) : undefined,
@@ -597,6 +599,7 @@ export async function fetchFullDatabaseState(currentProfile: Profile): Promise<D
       method: mapped.method,
       paidBy: mapped.paidBy,
       collectedBy: mapped.collectedBy,
+      receivedByName: mapped.receivedByName,
       paidAt: mapped.paidAt,
       postedToLedger: mapped.postedToLedger,
       note: mapped.note,
@@ -1448,8 +1451,9 @@ export async function updateApplicationStatusRow(
 export async function recordApplicationPaymentRpc(params: {
   appId: string;
   amount: number;
-  method: PaymentMethodType;
+  method: ApplicationPaymentMethod;
   paidBy: string;
+  receivedByName?: string;
   postToLedger: boolean;
   bankAccountId?: string;
   note?: string;
@@ -1463,6 +1467,7 @@ export async function recordApplicationPaymentRpc(params: {
     p_post_to_ledger: params.postToLedger,
     p_bank_account_id: params.bankAccountId || null,
     p_note: params.note || null,
+    p_received_by_name: params.receivedByName?.trim() || null,
   });
   if (error) throw error;
 }

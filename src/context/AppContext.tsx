@@ -54,6 +54,7 @@ import {
 import { formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
 import {
   ApplicationCardPaymentStatus,
+  ApplicationPaymentMethod,
   ApplicationStatus,
   BankAccount,
   BankTransactionType,
@@ -332,8 +333,9 @@ interface AppContextValue {
     cardPaymentStatus?: ApplicationCardPaymentStatus;
     cardPaidNote?: string;
     initialPaidAmount?: number;
-    initialPaymentMethod?: PaymentMethodType;
+    initialPaymentMethod?: ApplicationPaymentMethod;
     paidByName?: string;
+    receivedByName?: string;
     postToLedger?: boolean;
     bankAccountId?: string;
     notes?: string;
@@ -355,8 +357,9 @@ interface AppContextValue {
   recordApplicationPayment: (params: {
     appId: string;
     amount: number;
-    method: PaymentMethodType;
+    method: ApplicationPaymentMethod;
     paidBy: string;
+    receivedByName?: string;
     postToLedger: boolean;
     bankAccountId?: string;
     note?: string;
@@ -1692,8 +1695,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cardPaymentStatus?: ApplicationCardPaymentStatus;
     cardPaidNote?: string;
     initialPaidAmount?: number;
-    initialPaymentMethod?: PaymentMethodType;
+    initialPaymentMethod?: ApplicationPaymentMethod;
     paidByName?: string;
+    receivedByName?: string;
     postToLedger?: boolean;
     bankAccountId?: string;
     notes?: string;
@@ -1710,7 +1714,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await refreshData();
       return { ...notify('success', 'Application recorded in Supabase.'), id };
     } catch (err) {
-      return notify('error', errMessage(err, 'Failed to create application.'));
+      const msg = errMessage(err, 'Failed to create application.');
+      if (
+        msg.includes('application_payments_method_check') ||
+        msg.includes('received_by_name') ||
+        msg.includes('Invalid payment method')
+      ) {
+        return notify(
+          'error',
+          'Run supabase/migrations/006_fawran_owner_flow.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
     }
   };
 
@@ -1764,8 +1779,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const recordApplicationPayment = async (params: {
     appId: string;
     amount: number;
-    method: PaymentMethodType;
+    method: ApplicationPaymentMethod;
     paidBy: string;
+    receivedByName?: string;
     postToLedger: boolean;
     bankAccountId?: string;
     note?: string;
@@ -1777,7 +1793,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await refreshData();
       return notify('success', `Payment QAR ${params.amount.toFixed(2)} recorded.`);
     } catch (err) {
-      return notify('error', errMessage(err, 'Failed to record application payment.'));
+      const msg = errMessage(err, 'Failed to record application payment.');
+      if (
+        msg.includes('p_received_by_name') ||
+        msg.includes('application_payments_method_check') ||
+        msg.includes('received_by_name') ||
+        msg.includes('PGRST202')
+      ) {
+        return notify(
+          'error',
+          'Run supabase/migrations/006_fawran_owner_flow.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
     }
   };
 

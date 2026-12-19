@@ -374,13 +374,22 @@ export type ApplicationStatus =
 
 export type ApplicationPaymentStatus = 'Unpaid' | 'Partially Paid' | 'Paid';
 export type ApplicationCardPaymentStatus = 'Not Required' | 'Unpaid' | 'Paid';
+export type ApplicationPaymentMethod =
+  | 'Fawran'
+  | 'Owner Transfer'
+  | 'Cash to Owner'
+  | 'Cash'
+  | 'Card'
+  | 'Bank Transfer'
+  | 'Online Staff Card';
 
 export interface ApplicationPaymentLog {
   id: string;
   amount: number;
-  method: PaymentMethodType;
+  method: ApplicationPaymentMethod;
   paidBy: string;
   collectedBy: string;
+  receivedByName?: string;
   paidAt: string;
   postedToLedger: boolean;
   note?: string;

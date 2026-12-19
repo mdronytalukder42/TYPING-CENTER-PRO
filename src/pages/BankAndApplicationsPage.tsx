@@ -4,14 +4,64 @@ import { EmptyState, Modal, PageHeader, SearchInput, StatCard, StatusLabel } fro
 import { useApp } from '../context/AppContext';
 import {
   ApplicationCardPaymentStatus,
+  ApplicationPaymentMethod,
   ApplicationPaymentStatus,
   ApplicationStatus,
   BankTransactionType,
   CustomerApplication,
-  PaymentMethodType,
   QatarBankName,
 } from '../types/database';
 import { exportToExcel, formatDateOnly, formatDateTime, formatQAR } from '../utils/formatters';
+
+type CardSourceMode = 'owner' | 'staff' | 'other' | 'cash';
+
+const APP_PAYMENT_OPTIONS: {
+  value: ApplicationPaymentMethod;
+  label: string;
+  shortLabel: string;
+  isOwnerDirect: boolean;
+  isBankRouted: boolean;
+}[] = [
+  { value: 'Fawran', label: 'Fawran → Owner', shortLabel: 'Fawran', isOwnerDirect: true, isBankRouted: true },
+  { value: 'Owner Transfer', label: 'Transfer → Owner', shortLabel: 'Transfer', isOwnerDirect: true, isBankRouted: true },
+  { value: 'Cash to Owner', label: 'Cash → Owner', shortLabel: 'Cash→Owner', isOwnerDirect: true, isBankRouted: false },
+  { value: 'Cash', label: 'Cash → Staff Hand', shortLabel: 'Staff Cash', isOwnerDirect: false, isBankRouted: false },
+  { value: 'Card', label: 'Card / POS', shortLabel: 'Card/POS', isOwnerDirect: true, isBankRouted: true },
+];
+
+const isOwnerReceivedMethod = (m: ApplicationPaymentMethod) =>
+  m === 'Fawran' || m === 'Owner Transfer' || m === 'Cash to Owner' || m === 'Bank Transfer' || m === 'Card';
+
+const isBankRoutedMethod = (m: ApplicationPaymentMethod) =>
+  m === 'Fawran' || m === 'Owner Transfer' || m === 'Bank Transfer' || m === 'Card';
+
+const formatPaymentDestination = (m: ApplicationPaymentMethod): string => {
+  switch (m) {
+    case 'Fawran':
+      return 'Fawran → Owner';
+    case 'Owner Transfer':
+      return 'Transfer → Owner';
+    case 'Cash to Owner':
+      return 'Cash → Owner';
+    case 'Cash':
+      return 'Cash → Staff';
+    case 'Card':
+      return 'Card / POS';
+    case 'Bank Transfer':
+      return 'Bank Transfer';
+    case 'Online Staff Card':
+      return 'Online Staff Card';
+    default:
+      return m;
+  }
+};
+
+const isOwnerCardName = (holder: string | undefined, ownerName: string): boolean => {
+  if (!holder) return false;
+  const h = holder.toLowerCase();
+  const o = ownerName.toLowerCase();
+  return h.includes('owner') || (Boolean(o) && h.includes(o));
+};
 
 export const BankAccountsPage: React.FC = () => {
   const { db, t, lang, addBankAccount, recordBankTransaction, toggleBankReconcile } = useApp();
@@ -307,11 +357,35 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ApplicationStatus>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | ApplicationPaymentStatus>('all');
+  const [destFilter, setDestFilter] = useState<'all' | 'owner' | 'staff_cash' | 'Fawran' | 'Owner Transfer' | 'Cash to Owner' | 'Cash'>('all');
   const [cardFilter, setCardFilter] = useState<'all' | ApplicationCardPaymentStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showNew, setShowNew] = useState(false);
   const [selectedApp, setSelectedApp] = useState<CustomerApplication | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const activeOwnerMember = useMemo(
+    () =>
+      db.staff.find((s) => s.role === 'OWNER' && s.status === 'Active') ??
+      db.staff.find((s) => s.role === 'OWNER'),
+    [db.staff]
+  );
+  const activeOwnerName = useMemo(() => {
+    if (activeOwnerMember?.fullName) return activeOwnerMember.fullName;
+    const ownerProfile = db.profiles.find((p) => p.role === 'OWNER');
+    return ownerProfile?.fullName || 'Owner';
+  }, [activeOwnerMember, db.profiles]);
+
+  const ownerRegisteredCard = useMemo(() => {
+    const ownerNameLower = activeOwnerName.toLowerCase();
+    return (
+      db.staffCards.find((c) => activeOwnerMember && c.assignedStaffId === activeOwnerMember.id) ??
+      db.staffCards.find((c) => {
+        const name = c.cardOwner.toLowerCase();
+        return name.includes('owner') || (ownerNameLower.length > 0 && name.includes(ownerNameLower));
+      })
+    );
+  }, [db.staffCards, activeOwnerMember, activeOwnerName]);
 
   // New application form state
   const [customerId, setCustomerId] = useState('');
@@ -321,20 +395,22 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [serviceId, setServiceId] = useState('');
   const [serviceName, setServiceName] = useState('KSA Visa Application');
   const [categoryLabel, setCategoryLabel] = useState('KSA Visa');
-  const [initialStatus, setInitialStatus] = useState<ApplicationStatus>('Submitted');
+  const [initialStatus, setInitialStatus] = useState<ApplicationStatus>('Confirmed');
   const [assignedStaffId, setAssignedStaffId] = useState(currentUser?.staffId ?? '');
   const [relatedInvoiceId, setRelatedInvoiceId] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [deadline, setDeadline] = useState(new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10));
-  const [agreedAmount, setAgreedAmount] = useState('700');
+  const [agreedAmount, setAgreedAmount] = useState('450');
   const [govCharge, setGovCharge] = useState('0');
+  const [cardSourceMode, setCardSourceMode] = useState<CardSourceMode>('owner');
   const [cardUsedId, setCardUsedId] = useState('');
   const [cardHolderName, setCardHolderName] = useState('');
   const [cardPaymentStatus, setCardPaymentStatus] = useState<ApplicationCardPaymentStatus>('Not Required');
   const [cardPaidNote, setCardPaidNote] = useState('');
   const [initialPaidAmount, setInitialPaidAmount] = useState('0');
-  const [initialPaymentMethod, setInitialPaymentMethod] = useState<PaymentMethodType>('Cash');
+  const [initialPaymentMethod, setInitialPaymentMethod] = useState<ApplicationPaymentMethod>('Fawran');
   const [paidByName, setPaidByName] = useState('');
+  const [receivedByName, setReceivedByName] = useState('');
   const [postToLedger, setPostToLedger] = useState(true);
   const [bankAccountId, setBankAccountId] = useState('');
   const [notes, setNotes] = useState('');
@@ -343,12 +419,14 @@ export const ApplicationTrackingPage: React.FC = () => {
   // Manage modal state
   const [statusNote, setStatusNote] = useState('');
   const [collectAmount, setCollectAmount] = useState('');
-  const [collectMethod, setCollectMethod] = useState<PaymentMethodType>('Cash');
+  const [collectMethod, setCollectMethod] = useState<ApplicationPaymentMethod>('Fawran');
   const [collectPaidBy, setCollectPaidBy] = useState('');
+  const [collectReceivedBy, setCollectReceivedBy] = useState('');
   const [collectBankId, setCollectBankId] = useState('');
   const [collectNote, setCollectNote] = useState('');
   const [collectPostLedger, setCollectPostLedger] = useState(true);
   const [editGovCharge, setEditGovCharge] = useState('0');
+  const [editCardMode, setEditCardMode] = useState<CardSourceMode>('owner');
   const [editCardId, setEditCardId] = useState('');
   const [editCardHolder, setEditCardHolder] = useState('');
   const [editCardStatus, setEditCardStatus] = useState<ApplicationCardPaymentStatus>('Not Required');
@@ -369,6 +447,91 @@ export const ApplicationTrackingPage: React.FC = () => {
     }
   }, [db.bankAccounts, bankAccountId, collectBankId]);
 
+  const getStaffNameById = (staffId: string) =>
+    db.staff.find((s) => s.id === staffId)?.fullName ?? currentUser?.fullName ?? 'Staff';
+
+  const selectPaymentMethod = (method: ApplicationPaymentMethod, targetStaffId = assignedStaffId) => {
+    setInitialPaymentMethod(method);
+    if (isOwnerReceivedMethod(method)) {
+      setReceivedByName(activeOwnerName);
+      setPostToLedger(isBankRoutedMethod(method) ? db.bankAccounts.length > 0 : true);
+    } else {
+      setReceivedByName(getStaffNameById(targetStaffId));
+      setPostToLedger(true);
+    }
+    if (cardSourceMode === 'owner') {
+      setCardPaymentStatus('Not Required');
+    } else if (cardSourceMode === 'staff' || cardSourceMode === 'other') {
+      setCardPaymentStatus('Unpaid');
+    }
+  };
+
+  const selectCardMode = (
+    mode: CardSourceMode,
+    target: 'new' | 'edit' = 'new',
+    staffIdOverride?: string
+  ) => {
+    const sid = staffIdOverride ?? assignedStaffId;
+    const staffName = getStaffNameById(sid);
+    if (mode === 'owner') {
+      const card = ownerRegisteredCard;
+      const holder = card
+        ? `${card.cardOwner} (${card.bankName} •••• ${card.lastFourDigits})`
+        : activeOwnerName;
+      if (target === 'new') {
+        setCardSourceMode('owner');
+        setCardUsedId(card?.id ?? '');
+        setCardHolderName(holder);
+        setCardPaymentStatus('Not Required');
+      } else {
+        setEditCardMode('owner');
+        setEditCardId(card?.id ?? '');
+        setEditCardHolder(holder);
+        setEditCardStatus('Not Required');
+      }
+    } else if (mode === 'staff') {
+      const staffCard = db.staffCards.find((c) => c.assignedStaffId === sid);
+      const holder = staffCard
+        ? `${staffCard.cardOwner} (${staffCard.bankName} •••• ${staffCard.lastFourDigits})`
+        : staffName;
+      if (target === 'new') {
+        setCardSourceMode('staff');
+        setCardUsedId(staffCard?.id ?? '');
+        setCardHolderName(holder);
+        setCardPaymentStatus('Unpaid');
+      } else {
+        setEditCardMode('staff');
+        setEditCardId(staffCard?.id ?? '');
+        setEditCardHolder(holder);
+        setEditCardStatus('Unpaid');
+      }
+    } else if (mode === 'other') {
+      if (target === 'new') {
+        setCardSourceMode('other');
+        setCardUsedId('');
+        setCardHolderName('');
+        setCardPaymentStatus('Unpaid');
+      } else {
+        setEditCardMode('other');
+        setEditCardId('');
+        setEditCardHolder('');
+        setEditCardStatus('Unpaid');
+      }
+    } else {
+      if (target === 'new') {
+        setCardSourceMode('cash');
+        setCardUsedId('');
+        setCardHolderName('');
+        setCardPaymentStatus('Not Required');
+      } else {
+        setEditCardMode('cash');
+        setEditCardId('');
+        setEditCardHolder('');
+        setEditCardStatus('Not Required');
+      }
+    }
+  };
+
   const visibleApps = useMemo(() => {
     return db.applications.filter((a) => !isStaffOnly || a.assignedStaffId === currentUser?.staffId);
   }, [db.applications, isStaffOnly, currentUser]);
@@ -381,10 +544,20 @@ export const ApplicationTrackingPage: React.FC = () => {
     const confirmedOrDone = visibleApps.filter((a) =>
       ['Confirmed', 'Completed'].includes(a.status)
     ).length;
-    const rejected = visibleApps.filter((a) => a.status === 'Rejected').length;
     const totalAgreed = visibleApps.reduce((s, a) => s + a.agreedAmount, 0);
     const totalPaid = visibleApps.reduce((s, a) => s + a.paidAmount, 0);
     const totalDue = visibleApps.reduce((s, a) => s + a.dueAmount, 0);
+    let ownerReceivedTotal = 0;
+    let staffCashTotal = 0;
+    for (const a of visibleApps) {
+      for (const p of a.paymentLogs) {
+        if (isOwnerReceivedMethod(p.method)) {
+          ownerReceivedTotal += p.amount;
+        } else {
+          staffCashTotal += p.amount;
+        }
+      }
+    }
     const totalCardUnpaid = visibleApps
       .filter((a) => a.cardPaymentStatus === 'Unpaid')
       .reduce((s, a) => s + a.govCharge, 0);
@@ -393,10 +566,11 @@ export const ApplicationTrackingPage: React.FC = () => {
       total,
       inProgress,
       confirmedOrDone,
-      rejected,
       totalAgreed,
       totalPaid,
       totalDue,
+      ownerReceivedTotal,
+      staffCashTotal,
       totalCardUnpaid,
       countCardUnpaid,
     };
@@ -408,6 +582,15 @@ export const ApplicationTrackingPage: React.FC = () => {
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (paymentFilter !== 'all' && a.paymentStatus !== paymentFilter) return false;
       if (cardFilter !== 'all' && a.cardPaymentStatus !== cardFilter) return false;
+      if (destFilter !== 'all') {
+        if (destFilter === 'owner') {
+          if (!a.paymentLogs.some((p) => isOwnerReceivedMethod(p.method))) return false;
+        } else if (destFilter === 'staff_cash') {
+          if (!a.paymentLogs.some((p) => !isOwnerReceivedMethod(p.method))) return false;
+        } else if (!a.paymentLogs.some((p) => p.method === destFilter)) {
+          return false;
+        }
+      }
       if (categoryFilter !== 'all') {
         const hay = `${a.categoryLabel ?? ''} ${a.serviceName}`.toLowerCase();
         if (categoryFilter === 'KSA Visa' && !hay.includes('ksa')) return false;
@@ -415,7 +598,7 @@ export const ApplicationTrackingPage: React.FC = () => {
         if (categoryFilter === 'MOI & Passport' && !hay.includes('moi') && !hay.includes('passport') && !hay.includes('residence') && !hay.includes('visa')) return false;
       }
       if (!q) return true;
-      const payerNames = a.paymentLogs.map((p) => p.paidBy.toLowerCase()).join(' ');
+      const payerNames = a.paymentLogs.map((p) => `${p.paidBy} ${p.receivedByName ?? ''} ${p.method}`.toLowerCase()).join(' ');
       return (
         a.applicationNumber.toLowerCase().includes(q) ||
         a.customerName.toLowerCase().includes(q) ||
@@ -427,7 +610,7 @@ export const ApplicationTrackingPage: React.FC = () => {
         payerNames.includes(q)
       );
     });
-  }, [visibleApps, statusFilter, paymentFilter, cardFilter, categoryFilter, search]);
+  }, [visibleApps, statusFilter, paymentFilter, destFilter, cardFilter, categoryFilter, search]);
 
   const applyPreset = (mode: 'ksa' | 'cbq' | 'catalog' | 'custom') => {
     setEntryMode(mode);
@@ -471,10 +654,18 @@ export const ApplicationTrackingPage: React.FC = () => {
     setCustomerId('');
     setCustomCustomerName('');
     setApplicantPhone('');
-    setInitialStatus('Submitted');
+    setInitialStatus('Confirmed');
     setInitialPaidAmount('0');
-    setCardUsedId('');
-    setCardHolderName('');
+    setInitialPaymentMethod('Fawran');
+    setReceivedByName(activeOwnerName);
+    setPostToLedger(db.bankAccounts.length > 0);
+    setCardSourceMode('owner');
+    setCardUsedId(ownerRegisteredCard?.id ?? '');
+    setCardHolderName(
+      ownerRegisteredCard
+        ? `${ownerRegisteredCard.cardOwner} (${ownerRegisteredCard.bankName} •••• ${ownerRegisteredCard.lastFourDigits})`
+        : activeOwnerName
+    );
     setCardPaymentStatus('Not Required');
     setCardPaidNote('');
     setPaidByName('');
@@ -489,14 +680,22 @@ export const ApplicationTrackingPage: React.FC = () => {
     setStatusNote('');
     setCollectAmount(app.dueAmount > 0 ? String(app.dueAmount) : '');
     setCollectPaidBy(app.paymentLogs[0]?.paidBy || app.customerName);
-    setCollectMethod('Cash');
+    setCollectMethod('Fawran');
+    setCollectReceivedBy(activeOwnerName);
     setCollectNote('');
-    setCollectPostLedger(!app.relatedInvoiceId);
+    setCollectPostLedger(!app.relatedInvoiceId && db.bankAccounts.length > 0);
     setEditGovCharge(String(app.govCharge ?? 0));
     setEditCardId(app.cardUsedId ?? '');
     setEditCardHolder(app.cardHolderName ?? '');
     setEditCardStatus(app.cardPaymentStatus ?? 'Not Required');
     setEditCardNote(app.cardPaidNote ?? '');
+    if (!app.cardHolderName) {
+      setEditCardMode('cash');
+    } else if (isOwnerCardName(app.cardHolderName, activeOwnerName)) {
+      setEditCardMode('owner');
+    } else {
+      setEditCardMode('other');
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -508,6 +707,11 @@ export const ApplicationTrackingPage: React.FC = () => {
       const matchedCustomer = customerId
         ? db.customers.find((c) => c.id === customerId)
         : db.customers.find((c) => c.fullName.trim().toLowerCase() === trimmedName.toLowerCase());
+
+      const shouldPostLedger =
+        !relatedInvoiceId &&
+        postToLedger &&
+        (!isBankRoutedMethod(initialPaymentMethod) || db.bankAccounts.length > 0);
 
       const res = await createApplication({
         customerId: matchedCustomer?.id,
@@ -530,8 +734,16 @@ export const ApplicationTrackingPage: React.FC = () => {
         initialPaidAmount: Number(initialPaidAmount) || 0,
         initialPaymentMethod,
         paidByName: paidByName || matchedCustomer?.fullName || trimmedName,
-        postToLedger,
-        bankAccountId: initialPaymentMethod === 'Bank Transfer' || initialPaymentMethod === 'Card' ? bankAccountId : undefined,
+        receivedByName:
+          receivedByName.trim() ||
+          (isOwnerReceivedMethod(initialPaymentMethod)
+            ? activeOwnerName
+            : getStaffNameById(assignedStaffId)),
+        postToLedger: shouldPostLedger,
+        bankAccountId:
+          isBankRoutedMethod(initialPaymentMethod) && db.bankAccounts.length > 0
+            ? bankAccountId
+            : undefined,
         notes,
         documents: docList.split(',').map((s) => s.trim()).filter(Boolean),
       });
@@ -572,13 +784,24 @@ export const ApplicationTrackingPage: React.FC = () => {
     if (submitting) return;
     setSubmitting(true);
     try {
+      const shouldPostLedger =
+        collectPostLedger &&
+        (!isBankRoutedMethod(collectMethod) || db.bankAccounts.length > 0);
       const res = await recordApplicationPayment({
         appId: app.id,
         amount: Number(collectAmount) || 0,
         method: collectMethod,
         paidBy: collectPaidBy,
-        postToLedger: collectPostLedger,
-        bankAccountId: collectMethod === 'Bank Transfer' || collectMethod === 'Card' ? collectBankId : undefined,
+        receivedByName:
+          collectReceivedBy.trim() ||
+          (isOwnerReceivedMethod(collectMethod)
+            ? activeOwnerName
+            : getStaffNameById(app.assignedStaffId)),
+        postToLedger: shouldPostLedger,
+        bankAccountId:
+          isBankRoutedMethod(collectMethod) && db.bankAccounts.length > 0
+            ? collectBankId
+            : undefined,
         note: collectNote,
       });
       if (res.ok) {
@@ -595,24 +818,36 @@ export const ApplicationTrackingPage: React.FC = () => {
     exportToExcel(
       'applications-tracker',
       'Applications',
-      filtered.map((a) => ({
-        AppNumber: a.applicationNumber,
-        Customer: a.customerName,
-        Phone: a.applicantPhone || '',
-        Service: a.serviceName,
-        Category: a.categoryLabel || '',
-        PortalRef: a.referenceNumber || '',
-        AgreedQAR: a.agreedAmount,
-        GovChargeQAR: a.govCharge,
-        NetProfitQAR: Math.max(0, a.agreedAmount - a.govCharge),
-        CardHolder: a.cardHolderName || '',
-        CardPaymentStatus: a.cardPaymentStatus,
-        PaidQAR: a.paidAmount,
-        DueQAR: a.dueAmount,
-        PaymentStatus: a.paymentStatus,
-        Deadline: a.deadline,
-        AppStatus: a.status,
-      }))
+      filtered.map((a) => {
+        const ownerAmt = a.paymentLogs
+          .filter((p) => isOwnerReceivedMethod(p.method))
+          .reduce((s, p) => s + p.amount, 0);
+        const staffCashAmt = a.paymentLogs
+          .filter((p) => !isOwnerReceivedMethod(p.method))
+          .reduce((s, p) => s + p.amount, 0);
+        return {
+          AppNumber: a.applicationNumber,
+          Customer: a.customerName,
+          Phone: a.applicantPhone || '',
+          Service: a.serviceName,
+          Category: a.categoryLabel || '',
+          PortalRef: a.referenceNumber || '',
+          AgreedQAR: a.agreedAmount,
+          PaidQAR: a.paidAmount,
+          DueQAR: a.dueAmount,
+          OwnerFawranQAR: ownerAmt,
+          StaffCashQAR: staffCashAmt,
+          PaymentMethods: a.paymentLogs.map((p) => p.method).join(', '),
+          ReceivedBy: a.paymentLogs.map((p) => p.receivedByName || p.collectedBy).join(', '),
+          GovChargeQAR: a.govCharge,
+          NetProfitQAR: Math.max(0, a.agreedAmount - a.govCharge),
+          CardHolder: a.cardHolderName || '',
+          CardPaymentStatus: a.cardPaymentStatus,
+          PaymentStatus: a.paymentStatus,
+          Deadline: a.deadline,
+          AppStatus: a.status,
+        };
+      })
     );
   };
 
@@ -651,6 +886,7 @@ export const ApplicationTrackingPage: React.FC = () => {
           onClick={() => {
             setStatusFilter('all');
             setPaymentFilter('all');
+            setDestFilter('all');
             setCardFilter('all');
           }}
         />
@@ -661,22 +897,24 @@ export const ApplicationTrackingPage: React.FC = () => {
           onClick={() => setStatusFilter('Processing')}
         />
         <StatCard
-          label="Confirmed / Completed"
+          label="Confirmed / Done"
           value={String(summary.confirmedOrDone)}
           tone="green"
           onClick={() => setStatusFilter('Confirmed')}
         />
         <StatCard
-          label="Rejected"
-          value={String(summary.rejected)}
-          tone={summary.rejected > 0 ? 'danger' : 'default'}
-          onClick={() => setStatusFilter('Rejected')}
-        />
-        <StatCard
-          label="Money Collected"
-          value={formatQAR(summary.totalPaid)}
+          label="Owner / Fawran Recv."
+          value={formatQAR(summary.ownerReceivedTotal)}
           tone="green"
           subtext={`of ${formatQAR(summary.totalAgreed)}`}
+          onClick={() => setDestFilter(destFilter === 'owner' ? 'all' : 'owner')}
+        />
+        <StatCard
+          label="Staff Cash Held"
+          value={formatQAR(summary.staffCashTotal)}
+          tone={summary.staffCashTotal > 0 ? 'warning' : 'default'}
+          subtext="Cash in hand"
+          onClick={() => setDestFilter(destFilter === 'staff_cash' ? 'all' : 'staff_cash')}
         />
         <StatCard
           label="Unpaid / Due"
@@ -698,8 +936,20 @@ export const ApplicationTrackingPage: React.FC = () => {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Search APP #, customer, payer, card holder, KSA / CBQ, portal ref..."
+          placeholder="Search APP #, customer, payer, receiver, card holder, KSA / CBQ..."
         />
+        <select
+          value={destFilter}
+          onChange={(e) => setDestFilter(e.target.value as typeof destFilter)}
+          className="px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white"
+        >
+          <option value="all">All Money Destinations</option>
+          <option value="owner">All Owner / Fawran</option>
+          <option value="Fawran">Fawran → Owner</option>
+          <option value="Owner Transfer">Transfer → Owner</option>
+          <option value="Cash to Owner">Cash → Owner</option>
+          <option value="staff_cash">Cash → Staff Hand</option>
+        </select>
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
@@ -742,7 +992,7 @@ export const ApplicationTrackingPage: React.FC = () => {
           <option value="all">{t.all} Card Status</option>
           <option value="Unpaid">Card Unpaid (Due)</option>
           <option value="Paid">Card Paid (Settled)</option>
-          <option value="Not Required">No Card / N/A</option>
+          <option value="Not Required">Owner Direct / No Card</option>
         </select>
       </div>
 
@@ -757,7 +1007,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                 <th className="text-start px-4 py-3">Applicant / Customer</th>
                 <th className="text-start px-4 py-3">Service &amp; Portal Ref</th>
                 <th className="text-start px-4 py-3">Gov Charge &amp; Card</th>
-                <th className="text-start px-4 py-3">Client Payment</th>
+                <th className="text-start px-4 py-3">Client Payment &amp; Flow</th>
                 <th className="text-start px-4 py-3">Deadline</th>
                 <th className="text-start px-4 py-3">App Status</th>
                 <th className="text-end px-4 py-3">{t.actions}</th>
@@ -768,6 +1018,10 @@ export const ApplicationTrackingPage: React.FC = () => {
                 const stf = db.staff.find((s) => s.id === app.assignedStaffId);
                 const latestLog = app.paymentLogs[0];
                 const netProfit = app.agreedAmount - app.govCharge;
+                const ownerDirectCard =
+                  app.cardPaymentStatus === 'Not Required' &&
+                  isOwnerCardName(app.cardHolderName, activeOwnerName);
+                const destIsOwner = latestLog ? isOwnerReceivedMethod(latestLog.method) : false;
                 return (
                   <tr key={app.id} className="hover:bg-[#F7FAF7]/60">
                     <td className="px-4 py-2.5 align-top">
@@ -801,11 +1055,15 @@ export const ApplicationTrackingPage: React.FC = () => {
                       ) : null}
                       {app.cardPaymentStatus === 'Unpaid' ? (
                         <span className="inline-flex items-center mt-0.5 text-[11px] font-bold text-[#DC2626]">
-                          Card Unpaid
+                          Card Unpaid (Due)
                         </span>
                       ) : app.cardPaymentStatus === 'Paid' ? (
                         <span className="inline-flex items-center mt-0.5 text-[11px] font-bold text-[#16A34A]">
                           Card Paid
+                        </span>
+                      ) : ownerDirectCard ? (
+                        <span className="inline-flex items-center mt-0.5 text-[11px] font-semibold text-[#14532D]">
+                          Owner Direct
                         </span>
                       ) : null}
                     </td>
@@ -816,18 +1074,26 @@ export const ApplicationTrackingPage: React.FC = () => {
                           {formatQAR(app.paidAmount)} / {formatQAR(app.agreedAmount)}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#6B7280] mt-0.5">
-                        {app.dueAmount > 0 ? (
-                          <span className="text-[#DC2626] font-mono-num font-semibold me-1.5">
-                            Due: {formatQAR(app.dueAmount)}
+                      {latestLog ? (
+                        <div className="text-[11px] mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`font-semibold ${
+                              destIsOwner ? 'text-[#14532D]' : 'text-[#B45309]'
+                            }`}
+                          >
+                            {formatPaymentDestination(latestLog.method)}
+                            {latestLog.receivedByName ? ` (${latestLog.receivedByName})` : ''}
                           </span>
-                        ) : null}
-                        {latestLog ? (
-                          <span>Paid by: {latestLog.paidBy}</span>
-                        ) : (
-                          <span>Not paid yet</span>
-                        )}
-                      </div>
+                          <span className="text-[#6B7280]">· from {latestLog.paidBy}</span>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-[#6B7280] mt-0.5">Not paid yet</div>
+                      )}
+                      {app.dueAmount > 0 ? (
+                        <div className="text-[11px] text-[#DC2626] font-mono-num font-semibold mt-0.5">
+                          Due: {formatQAR(app.dueAmount)}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-2.5 text-xs font-mono-num align-top">{formatDateOnly(app.deadline, lang)}</td>
                     <td className="px-4 py-2.5 align-top"><StatusLabel status={app.status} /></td>
@@ -1049,7 +1315,16 @@ export const ApplicationTrackingPage: React.FC = () => {
               <select
                 value={assignedStaffId}
                 disabled={isStaffOnly}
-                onChange={(e) => setAssignedStaffId(e.target.value)}
+                onChange={(e) => {
+                  const sid = e.target.value;
+                  setAssignedStaffId(sid);
+                  if (initialPaymentMethod === 'Cash') {
+                    setReceivedByName(getStaffNameById(sid));
+                  }
+                  if (cardSourceMode === 'staff') {
+                    selectCardMode('staff', 'new', sid);
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
               >
                 {db.staff.map((s) => (
@@ -1061,10 +1336,12 @@ export const ApplicationTrackingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Fee & Payment Tracking */}
+          {/* Fee & Payment Collection (Fawran / Owner Transfer / Staff Cash) */}
           <div className="p-3.5 border border-[#E5E7EB] rounded-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1F2937]">Fee &amp; Payment Collection</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#1F2937]">
+                1. Fee &amp; Where Did Client Pay?
+              </span>
               <span className="text-xs font-mono-num text-[#6B7280]">
                 Due after entry:{' '}
                 <strong className="text-[#1F2937]">
@@ -1072,9 +1349,10 @@ export const ApplicationTrackingPage: React.FC = () => {
                 </strong>
               </span>
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold mb-1">Agreed Fee (QAR) *</label>
+                <label className="block text-xs font-semibold mb-1">Total Service Fee (QAR) *</label>
                 <input
                   type="number"
                   min="0"
@@ -1086,7 +1364,16 @@ export const ApplicationTrackingPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Paid Now (QAR) — 0 if Unpaid</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold">Paid Now (QAR)</label>
+                  <button
+                    type="button"
+                    onClick={() => setInitialPaidAmount(agreedAmount)}
+                    className="text-[11px] font-semibold text-[#16A34A] hover:underline"
+                  >
+                    Full Paid
+                  </button>
+                </div>
                 <input
                   type="number"
                   min="0"
@@ -1114,57 +1401,95 @@ export const ApplicationTrackingPage: React.FC = () => {
             </div>
 
             {Number(initialPaidAmount) > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="space-y-3 pt-1">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Received From (Payer Name) *</label>
-                  <input
-                    required
-                    value={paidByName}
-                    onChange={(e) => setPaidByName(e.target.value)}
-                    placeholder="Who paid the money?"
-                    className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Payment Method</label>
-                  <select
-                    value={initialPaymentMethod}
-                    onChange={(e) => setInitialPaymentMethod(e.target.value as PaymentMethodType)}
-                    className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
-                  >
-                    <option value="Cash">Cash (Staff Cash)</option>
-                    <option value="Bank Transfer">Bank Transfer</option>
-                    <option value="Card">Card / POS</option>
-                  </select>
-                </div>
-                {(initialPaymentMethod === 'Bank Transfer' || initialPaymentMethod === 'Card') && (
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Deposit To Bank</label>
-                    <select
-                      value={bankAccountId}
-                      onChange={(e) => setBankAccountId(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
-                    >
-                      {db.bankAccounts.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.bankName} (•••• {b.lastFourDigits})
-                        </option>
-                      ))}
-                    </select>
+                  <label className="block text-xs font-semibold text-[#4B5563] mb-1.5">
+                    Money Went To (Select Destination) *
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                    {APP_PAYMENT_OPTIONS.map((opt) => {
+                      const active = initialPaymentMethod === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => selectPaymentMethod(opt.value)}
+                          className={`py-2 px-2 text-[11px] font-bold rounded-lg border text-center transition-colors ${
+                            active
+                              ? opt.isOwnerDirect
+                                ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                                : 'bg-[#B45309] text-white border-[#B45309]'
+                              : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Paid By (Client / Payer) *</label>
+                    <input
+                      required
+                      value={paidByName}
+                      onChange={(e) => setPaidByName(e.target.value)}
+                      placeholder="Who sent the money?"
+                      className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Money Received By</label>
+                    <input
+                      value={receivedByName}
+                      onChange={(e) => setReceivedByName(e.target.value)}
+                      placeholder={isOwnerReceivedMethod(initialPaymentMethod) ? activeOwnerName : 'Staff name'}
+                      className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                    />
+                  </div>
+                  {isBankRoutedMethod(initialPaymentMethod) && db.bankAccounts.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Deposit To Bank</label>
+                      <select
+                        value={bankAccountId}
+                        onChange={(e) => setBankAccountId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                      >
+                        {db.bankAccounts.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.bankName} (•••• {b.lastFourDigits})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {!relatedInvoiceId && (
+                  isBankRoutedMethod(initialPaymentMethod) && db.bankAccounts.length === 0 ? (
+                    <div className="text-[11px] text-[#14532D] bg-[#F7FAF7] border border-[#D1FAE5] rounded-lg px-3 py-2">
+                      Recorded under <strong>{formatPaymentDestination(initialPaymentMethod)} ({receivedByName || activeOwnerName})</strong> — NOT added to Staff Cash Hand. No bank account linked yet, so this saves cleanly without affecting bank ledger.
+                    </div>
+                  ) : (
+                    <label className="flex items-center gap-2 text-xs text-[#4B5563]">
+                      <input
+                        type="checkbox"
+                        checked={postToLedger}
+                        onChange={(e) => setPostToLedger(e.target.checked)}
+                      />
+                      <span>
+                        {initialPaymentMethod === 'Cash'
+                          ? `Add ${formatQAR(Number(initialPaidAmount) || 0)} to Staff Cash Hand ledger`
+                          : initialPaymentMethod === 'Cash to Owner'
+                          ? `Add ${formatQAR(Number(initialPaidAmount) || 0)} directly to Owner Main Safe (NOT Staff Cash)`
+                          : `Add ${formatQAR(Number(initialPaidAmount) || 0)} to Owner Bank ledger (NOT Staff Cash)`}
+                      </span>
+                    </label>
+                  )
                 )}
               </div>
-            )}
-
-            {Number(initialPaidAmount) > 0 && !relatedInvoiceId && (
-              <label className="flex items-center gap-2 text-xs text-[#4B5563]">
-                <input
-                  type="checkbox"
-                  checked={postToLedger}
-                  onChange={(e) => setPostToLedger(e.target.checked)}
-                />
-                <span>Also record this received amount into Staff Cash / Bank Account ledger</span>
-              </label>
             )}
           </div>
 
@@ -1173,7 +1498,7 @@ export const ApplicationTrackingPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
                 <CreditCard className="w-4 h-4 text-[#16A34A]" />
-                <span>Gov Charge &amp; Card Used (Settlement Tracking)</span>
+                <span>2. Gov Charge &amp; Whose Card Was Used?</span>
               </span>
               <span className="text-xs font-mono-num text-[#6B7280]">
                 Est. Profit:{' '}
@@ -1189,6 +1514,35 @@ export const ApplicationTrackingPage: React.FC = () => {
               </span>
             </div>
 
+            <div>
+              <label className="block text-[11px] font-semibold text-[#4B5563] mb-1.5">
+                Quick Card Select (Default: Owner Card)
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    ['owner', `Owner Card`],
+                    ['staff', 'Staff / My Card'],
+                    ['other', 'Other Person'],
+                    ['cash', 'Cash / No Card'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => selectCardMode(mode, 'new')}
+                    className={`py-2 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                      cardSourceMode === mode
+                        ? 'bg-[#14532D] text-white border-[#14532D]'
+                        : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Gov / Portal Charge (QAR)</label>
@@ -1197,23 +1551,13 @@ export const ApplicationTrackingPage: React.FC = () => {
                   min="0"
                   step="0.01"
                   value={govCharge}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setGovCharge(nextVal);
-                    if (
-                      Number(nextVal) > 0 &&
-                      cardPaymentStatus === 'Not Required' &&
-                      (cardUsedId || cardHolderName.trim())
-                    ) {
-                      setCardPaymentStatus('Unpaid');
-                    }
-                  }}
+                  onChange={(e) => setGovCharge(e.target.value)}
                   placeholder="0.00"
                   className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg font-mono-num"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Select Registered Card</label>
+                <label className="block text-xs font-semibold mb-1">Registered Card (Optional)</label>
                 <select
                   value={cardUsedId}
                   onChange={(e) => {
@@ -1221,20 +1565,20 @@ export const ApplicationTrackingPage: React.FC = () => {
                     setCardUsedId(id);
                     const found = db.staffCards.find((c) => c.id === id);
                     if (found) {
-                      setCardHolderName(
-                        `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`
-                      );
-                      if (cardPaymentStatus === 'Not Required') {
+                      const holderText = `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`;
+                      setCardHolderName(holderText);
+                      if (isOwnerCardName(holderText, activeOwnerName)) {
+                        setCardSourceMode('owner');
+                        setCardPaymentStatus('Not Required');
+                      } else {
+                        setCardSourceMode('other');
                         setCardPaymentStatus('Unpaid');
                       }
-                    } else if (!id) {
-                      setCardHolderName('');
-                      setCardPaymentStatus('Not Required');
                     }
                   }}
                   className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
                 >
-                  <option value="">-- Custom Name / No Card --</option>
+                  <option value="">-- Custom Name / Owner --</option>
                   {db.staffCards.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
@@ -1243,18 +1587,13 @@ export const ApplicationTrackingPage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Card Holder Name (Whose Card?)</label>
+                <label className="block text-xs font-semibold mb-1">Card Holder Name</label>
                 <input
                   value={cardHolderName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCardHolderName(val);
-                    if (val.trim() && cardPaymentStatus === 'Not Required') {
-                      setCardPaymentStatus('Unpaid');
-                    }
-                  }}
-                  placeholder="e.g. Rony Personal / Owner QNB"
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                  disabled={cardSourceMode === 'cash'}
+                  onChange={(e) => setCardHolderName(e.target.value)}
+                  placeholder={cardSourceMode === 'cash' ? 'Paid by cash' : `e.g. ${activeOwnerName}`}
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg disabled:bg-[#F3F4F6]"
                 />
               </div>
             </div>
@@ -1262,12 +1601,12 @@ export const ApplicationTrackingPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <div>
                 <label className="block text-xs font-semibold mb-1">
-                  Paid Back to Card Holder?
+                  Card Settlement Status
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      ['Not Required', 'No Card'],
+                      ['Not Required', cardSourceMode === 'owner' ? 'Owner Direct' : 'No Card'],
                       ['Unpaid', 'Unpaid (Due)'],
                       ['Paid', 'Paid (Done)'],
                     ] as const
@@ -1292,13 +1631,53 @@ export const ApplicationTrackingPage: React.FC = () => {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Card Payment Note</label>
+                <label className="block text-xs font-semibold mb-1">Card / Settlement Note</label>
                 <input
                   value={cardPaidNote}
                   onChange={(e) => setCardPaidNote(e.target.value)}
-                  placeholder="e.g. Paid cash / pending transfer..."
+                  placeholder="e.g. Owner Fawran + Owner Card"
                   className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
                 />
+              </div>
+            </div>
+
+            {/* Live 1-line Money Flow Summary */}
+            <div className="px-3 py-2 bg-white border border-[#D1FAE5] rounded-lg text-[11px] text-[#1F2937] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {Number(initialPaidAmount) > 0 ? (
+                  <>
+                    Client <strong className="font-mono-num">{formatQAR(Number(initialPaidAmount) || 0)}</strong> →{' '}
+                    <strong className={isOwnerReceivedMethod(initialPaymentMethod) ? 'text-[#14532D]' : 'text-[#B45309]'}>
+                      {formatPaymentDestination(initialPaymentMethod)}
+                      {receivedByName ? ` (${receivedByName})` : ''}
+                    </strong>
+                  </>
+                ) : (
+                  <span>Client Payment: <strong className="text-[#DC2626]">Unpaid</strong></span>
+                )}
+                {Number(govCharge) > 0 && (
+                  <>
+                    {' · '}Gov <strong className="font-mono-num">{formatQAR(Number(govCharge) || 0)}</strong> →{' '}
+                    <strong>
+                      {cardSourceMode === 'cash'
+                        ? 'Cash'
+                        : cardHolderName.trim() || 'Card'}
+                    </strong>
+                  </>
+                )}
+              </div>
+              <div className="font-bold">
+                {cardPaymentStatus === 'Unpaid' && Number(govCharge) > 0 ? (
+                  <span className="text-[#DC2626]">
+                    Due to card holder: {formatQAR(Number(govCharge) || 0)}
+                  </span>
+                ) : cardSourceMode === 'owner' && isOwnerReceivedMethod(initialPaymentMethod) && Number(initialPaidAmount) > 0 ? (
+                  <span className="text-[#16A34A]">No Repayment Needed (Owner Direct)</span>
+                ) : (
+                  <span className="text-[#16A34A]">
+                    Profit: {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1373,6 +1752,35 @@ export const ApplicationTrackingPage: React.FC = () => {
                 {(liveApp.dueAmount > 0 || liveApp.agreedAmount === 0) && (
                   <form onSubmit={(e) => void handleRecordPayment(e, liveApp)} className="space-y-2.5 bg-[#F7FAF7] p-3 rounded-lg border border-[#E5E7EB]">
                     <div className="text-xs font-semibold text-[#14532D]">Record Payment Received</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {APP_PAYMENT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setCollectMethod(opt.value);
+                            setCollectReceivedBy(
+                              opt.isOwnerDirect
+                                ? activeOwnerName
+                                : getStaffNameById(liveApp.assignedStaffId)
+                            );
+                            setCollectPostLedger(
+                              !liveApp.relatedInvoiceId &&
+                                (!opt.isBankRouted || db.bankAccounts.length > 0)
+                            );
+                          }}
+                          className={`py-1.5 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                            collectMethod === opt.value
+                              ? opt.isOwnerDirect
+                                ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                                : 'bg-[#B45309] text-white border-[#B45309]'
+                              : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Amount (QAR) *</label>
@@ -1388,7 +1796,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Paid By (From Whom) *</label>
+                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Paid By (Client / Payer) *</label>
                         <input
                           required
                           value={collectPaidBy}
@@ -1398,21 +1806,18 @@ export const ApplicationTrackingPage: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Method</label>
-                        <select
-                          value={collectMethod}
-                          onChange={(e) => setCollectMethod(e.target.value as PaymentMethodType)}
+                        <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Money Received By</label>
+                        <input
+                          value={collectReceivedBy}
+                          onChange={(e) => setCollectReceivedBy(e.target.value)}
+                          placeholder={isOwnerReceivedMethod(collectMethod) ? activeOwnerName : 'Staff name'}
                           className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
-                        >
-                          <option value="Cash">Cash</option>
-                          <option value="Bank Transfer">Bank Transfer</option>
-                          <option value="Card">Card / POS</option>
-                        </select>
+                        />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                      {(collectMethod === 'Bank Transfer' || collectMethod === 'Card') && (
+                      {isBankRoutedMethod(collectMethod) && db.bankAccounts.length > 0 && (
                         <div>
                           <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Deposit Bank</label>
                           <select
@@ -1426,12 +1831,12 @@ export const ApplicationTrackingPage: React.FC = () => {
                           </select>
                         </div>
                       )}
-                      <div className={collectMethod === 'Cash' ? 'sm:col-span-2' : ''}>
+                      <div className={isBankRoutedMethod(collectMethod) && db.bankAccounts.length > 0 ? '' : 'sm:col-span-2'}>
                         <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Note</label>
                         <input
                           value={collectNote}
                           onChange={(e) => setCollectNote(e.target.value)}
-                          placeholder="e.g. Received advance from sponsor / balance cleared"
+                          placeholder="e.g. Client sent via Fawran to owner"
                           className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
                         />
                       </div>
@@ -1439,12 +1844,26 @@ export const ApplicationTrackingPage: React.FC = () => {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <label className="flex items-center gap-2 text-xs text-[#4B5563]">
-                        <input
-                          type="checkbox"
-                          checked={collectPostLedger}
-                          onChange={(e) => setCollectPostLedger(e.target.checked)}
-                        />
-                        <span>Post to Cash / Bank Ledger</span>
+                        {isBankRoutedMethod(collectMethod) && db.bankAccounts.length === 0 ? (
+                          <span className="text-[11px] text-[#14532D]">
+                            Tracked under {formatPaymentDestination(collectMethod)} (no staff cash affected).
+                          </span>
+                        ) : (
+                          <>
+                            <input
+                              type="checkbox"
+                              checked={collectPostLedger}
+                              onChange={(e) => setCollectPostLedger(e.target.checked)}
+                            />
+                            <span>
+                              {collectMethod === 'Cash'
+                                ? 'Post to Staff Cash Hand'
+                                : collectMethod === 'Cash to Owner'
+                                ? 'Post to Owner Main Safe'
+                                : 'Post to Owner Bank Ledger'}
+                            </span>
+                          </>
+                        )}
                       </label>
                       <button
                         type="submit"
@@ -1468,7 +1887,14 @@ export const ApplicationTrackingPage: React.FC = () => {
                         <div key={log.id} className="px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <span className="font-semibold text-[#1F2937]">{log.paidBy}</span>
-                            <span className="text-[#6B7280]"> · {log.method}</span>
+                            <span
+                              className={`font-semibold ${
+                                isOwnerReceivedMethod(log.method) ? 'text-[#14532D]' : 'text-[#B45309]'
+                              }`}
+                            >
+                              {' '}· {formatPaymentDestination(log.method)}
+                              {log.receivedByName ? ` (${log.receivedByName})` : ''}
+                            </span>
                             {log.note && <span className="text-[#6B7280]"> · {log.note}</span>}
                           </div>
                           <div className="flex items-center gap-3">
@@ -1500,16 +1926,42 @@ export const ApplicationTrackingPage: React.FC = () => {
                           ? 'text-[#16A34A]'
                           : liveApp.cardPaymentStatus === 'Unpaid'
                           ? 'text-[#DC2626]'
-                          : 'text-[#6B7280]'
+                          : 'text-[#14532D]'
                       }`}
                     >
                       {liveApp.cardPaymentStatus === 'Paid'
                         ? 'Card Paid'
                         : liveApp.cardPaymentStatus === 'Unpaid'
                         ? 'Card Unpaid (Due)'
+                        : isOwnerCardName(liveApp.cardHolderName, activeOwnerName)
+                        ? 'Owner Direct'
                         : 'No Card'}
                     </span>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      ['owner', 'Owner Card'],
+                      ['staff', 'Staff Card'],
+                      ['other', 'Other Person'],
+                      ['cash', 'Cash / No Card'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => selectCardMode(mode, 'edit', liveApp.assignedStaffId)}
+                      className={`py-1.5 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                        editCardMode === mode
+                          ? 'bg-[#14532D] text-white border-[#14532D]'
+                          : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1533,15 +1985,20 @@ export const ApplicationTrackingPage: React.FC = () => {
                         setEditCardId(id);
                         const found = db.staffCards.find((c) => c.id === id);
                         if (found) {
-                          setEditCardHolder(
-                            `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`
-                          );
-                          if (editCardStatus === 'Not Required') setEditCardStatus('Unpaid');
+                          const holderText = `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`;
+                          setEditCardHolder(holderText);
+                          if (isOwnerCardName(holderText, activeOwnerName)) {
+                            setEditCardMode('owner');
+                            setEditCardStatus('Not Required');
+                          } else {
+                            setEditCardMode('other');
+                            setEditCardStatus('Unpaid');
+                          }
                         }
                       }}
                       className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
                     >
-                      <option value="">-- Custom / No Card --</option>
+                      <option value="">-- Custom / Owner --</option>
                       {db.staffCards.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
@@ -1570,7 +2027,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                       onChange={(e) => setEditCardStatus(e.target.value as ApplicationCardPaymentStatus)}
                       className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white font-semibold"
                     >
-                      <option value="Not Required">No Card / Not Required</option>
+                      <option value="Not Required">Owner Direct / No Card (Not Required)</option>
                       <option value="Unpaid">Unpaid — Still Owe Card Holder</option>
                       <option value="Paid">Paid — Card Holder Settled</option>
                     </select>
