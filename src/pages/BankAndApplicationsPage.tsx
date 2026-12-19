@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, CheckCircle2, CheckSquare, CreditCard, FileSpreadsheet, Plus, Square, Wallet } from 'lucide-react';
+import { Banknote, CheckCircle2, CheckSquare, CreditCard, FileSpreadsheet, Pencil, Plus, Square, Trash2, Wallet } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, SearchInput, StatCard, StatusLabel } from '../components/ui/Primitives';
 import { useApp } from '../context/AppContext';
 import {
@@ -62,6 +62,9 @@ const isOwnerCardName = (holder: string | undefined, ownerName: string): boolean
   const o = ownerName.toLowerCase();
   return h.includes('owner') || (Boolean(o) && h.includes(o));
 };
+
+const statusShowsCardSection = (status: ApplicationStatus): boolean =>
+  status === 'Submitted' || status === 'Confirmed' || status === 'Completed';
 
 export const BankAccountsPage: React.FC = () => {
   const { db, t, lang, addBankAccount, recordBankTransaction, toggleBankReconcile } = useApp();
@@ -350,6 +353,8 @@ export const ApplicationTrackingPage: React.FC = () => {
     lang,
     createApplication,
     updateApplicationStatus,
+    updateApplication,
+    deleteApplication,
     updateApplicationCardSettlement,
     recordApplicationPayment,
   } = useApp();
@@ -362,7 +367,29 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showNew, setShowNew] = useState(false);
   const [selectedApp, setSelectedApp] = useState<CustomerApplication | null>(null);
+  const [editingApp, setEditingApp] = useState<CustomerApplication | null>(null);
+  const [deletingApp, setDeletingApp] = useState<CustomerApplication | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Edit Application modal state
+  const [formServiceName, setFormServiceName] = useState('');
+  const [formCategoryLabel, setFormCategoryLabel] = useState('');
+  const [formCustomerName, setFormCustomerName] = useState('');
+  const [formApplicantPhone, setFormApplicantPhone] = useState('');
+  const [formAssignedStaffId, setFormAssignedStaffId] = useState('');
+  const [formReferenceNumber, setFormReferenceNumber] = useState('');
+  const [formDeadline, setFormDeadline] = useState('');
+  const [formStatus, setFormStatus] = useState<ApplicationStatus>('New Request');
+  const [formAgreedAmount, setFormAgreedAmount] = useState('0');
+  const [formGovCharge, setFormGovCharge] = useState('0');
+  const [formCardMode, setFormCardMode] = useState<CardSourceMode>('owner');
+  const [formCardUsedId, setFormCardUsedId] = useState('');
+  const [formCardHolderName, setFormCardHolderName] = useState('');
+  const [formCardStatus, setFormCardStatus] = useState<ApplicationCardPaymentStatus>('Not Required');
+  const [formCardNote, setFormCardNote] = useState('');
+  const [formDocuments, setFormDocuments] = useState('');
+  const [formNotes, setFormNotes] = useState('');
 
   const activeOwnerMember = useMemo(
     () =>
@@ -395,7 +422,7 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [serviceId, setServiceId] = useState('');
   const [serviceName, setServiceName] = useState('KSA Visa Application');
   const [categoryLabel, setCategoryLabel] = useState('KSA Visa');
-  const [initialStatus, setInitialStatus] = useState<ApplicationStatus>('Confirmed');
+  const [initialStatus, setInitialStatus] = useState<ApplicationStatus>('New Request');
   const [assignedStaffId, setAssignedStaffId] = useState(currentUser?.staffId ?? '');
   const [relatedInvoiceId, setRelatedInvoiceId] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
@@ -654,11 +681,12 @@ export const ApplicationTrackingPage: React.FC = () => {
     setCustomerId('');
     setCustomCustomerName('');
     setApplicantPhone('');
-    setInitialStatus('Confirmed');
+    setInitialStatus('New Request');
     setInitialPaidAmount('0');
     setInitialPaymentMethod('Fawran');
     setReceivedByName(activeOwnerName);
     setPostToLedger(db.bankAccounts.length > 0);
+    setGovCharge('0');
     setCardSourceMode('owner');
     setCardUsedId(ownerRegisteredCard?.id ?? '');
     setCardHolderName(
@@ -673,6 +701,132 @@ export const ApplicationTrackingPage: React.FC = () => {
     setRelatedInvoiceId('');
     setNotes('');
     setShowNew(true);
+  };
+
+  const openEditModal = (app: CustomerApplication) => {
+    setEditingApp(app);
+    setFormServiceName(app.serviceName);
+    setFormCategoryLabel(app.categoryLabel ?? '');
+    setFormCustomerName(app.customerName);
+    setFormApplicantPhone(app.applicantPhone ?? '');
+    setFormAssignedStaffId(app.assignedStaffId);
+    setFormReferenceNumber(app.referenceNumber ?? '');
+    setFormDeadline(app.deadline);
+    setFormStatus(app.status);
+    setFormAgreedAmount(String(app.agreedAmount));
+    setFormGovCharge(String(app.govCharge ?? 0));
+    setFormCardUsedId(app.cardUsedId ?? '');
+    setFormCardHolderName(app.cardHolderName ?? '');
+    setFormCardStatus(app.cardPaymentStatus ?? 'Not Required');
+    setFormCardNote(app.cardPaidNote ?? '');
+    if (!app.cardHolderName) {
+      setFormCardMode(statusShowsCardSection(app.status) ? 'owner' : 'cash');
+      if (statusShowsCardSection(app.status)) {
+        setFormCardUsedId(ownerRegisteredCard?.id ?? '');
+        setFormCardHolderName(
+          ownerRegisteredCard
+            ? `${ownerRegisteredCard.cardOwner} (${ownerRegisteredCard.bankName} •••• ${ownerRegisteredCard.lastFourDigits})`
+            : activeOwnerName
+        );
+      }
+    } else if (isOwnerCardName(app.cardHolderName, activeOwnerName)) {
+      setFormCardMode('owner');
+    } else {
+      setFormCardMode('other');
+    }
+    setFormDocuments(app.documents.join(', '));
+    setFormNotes(app.notes ?? '');
+  };
+
+  const openDeleteModal = (app: CustomerApplication) => {
+    setDeletingApp(app);
+    setDeleteReason('');
+  };
+
+  const selectFormCardMode = (mode: CardSourceMode) => {
+    const sid = formAssignedStaffId || assignedStaffId;
+    const staffName = getStaffNameById(sid);
+    if (mode === 'owner') {
+      const card = ownerRegisteredCard;
+      setFormCardMode('owner');
+      setFormCardUsedId(card?.id ?? '');
+      setFormCardHolderName(
+        card ? `${card.cardOwner} (${card.bankName} •••• ${card.lastFourDigits})` : activeOwnerName
+      );
+      setFormCardStatus('Not Required');
+    } else if (mode === 'staff') {
+      const staffCard = db.staffCards.find((c) => c.assignedStaffId === sid);
+      setFormCardMode('staff');
+      setFormCardUsedId(staffCard?.id ?? '');
+      setFormCardHolderName(
+        staffCard
+          ? `${staffCard.cardOwner} (${staffCard.bankName} •••• ${staffCard.lastFourDigits})`
+          : staffName
+      );
+      setFormCardStatus('Unpaid');
+    } else if (mode === 'other') {
+      setFormCardMode('other');
+      setFormCardUsedId('');
+      setFormCardHolderName('');
+      setFormCardStatus('Unpaid');
+    } else {
+      setFormCardMode('cash');
+      setFormCardUsedId('');
+      setFormCardHolderName('');
+      setFormCardStatus('Not Required');
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingApp || submitting) return;
+    setSubmitting(true);
+    try {
+      const keepCard =
+        statusShowsCardSection(formStatus) ||
+        editingApp.govCharge > 0 ||
+        Boolean(editingApp.cardHolderName);
+      const res = await updateApplication(editingApp.id, {
+        serviceName: formServiceName.trim(),
+        categoryLabel: formCategoryLabel.trim() || undefined,
+        customerName: formCustomerName.trim(),
+        applicantPhone: formApplicantPhone.trim() || undefined,
+        assignedStaffId: formAssignedStaffId || undefined,
+        referenceNumber: formReferenceNumber.trim() || undefined,
+        deadline: formDeadline,
+        status: formStatus,
+        agreedAmount: Number(formAgreedAmount) || 0,
+        govCharge: keepCard ? Number(formGovCharge) || 0 : 0,
+        cardUsedId: keepCard ? formCardUsedId || undefined : undefined,
+        cardHolderName: keepCard ? formCardHolderName.trim() || undefined : undefined,
+        cardPaymentStatus: keepCard ? formCardStatus : 'Not Required',
+        cardPaidNote: keepCard ? formCardNote.trim() || undefined : undefined,
+        documents: formDocuments.split(',').map((s) => s.trim()).filter(Boolean),
+        notes: formNotes.trim() || undefined,
+      });
+      if (res.ok) {
+        setEditingApp(null);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingApp || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await deleteApplication(
+        deletingApp.id,
+        deleteReason.trim() || 'Deleted from Application Tracking'
+      );
+      if (res.ok) {
+        if (selectedApp?.id === deletingApp.id) setSelectedApp(null);
+        setDeletingApp(null);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const openManageModal = (app: CustomerApplication) => {
@@ -690,7 +844,15 @@ export const ApplicationTrackingPage: React.FC = () => {
     setEditCardStatus(app.cardPaymentStatus ?? 'Not Required');
     setEditCardNote(app.cardPaidNote ?? '');
     if (!app.cardHolderName) {
-      setEditCardMode('cash');
+      setEditCardMode(statusShowsCardSection(app.status) ? 'owner' : 'cash');
+      if (statusShowsCardSection(app.status)) {
+        setEditCardId(ownerRegisteredCard?.id ?? '');
+        setEditCardHolder(
+          ownerRegisteredCard
+            ? `${ownerRegisteredCard.cardOwner} (${ownerRegisteredCard.bankName} •••• ${ownerRegisteredCard.lastFourDigits})`
+            : activeOwnerName
+        );
+      }
     } else if (isOwnerCardName(app.cardHolderName, activeOwnerName)) {
       setEditCardMode('owner');
     } else {
@@ -712,6 +874,7 @@ export const ApplicationTrackingPage: React.FC = () => {
         !relatedInvoiceId &&
         postToLedger &&
         (!isBankRoutedMethod(initialPaymentMethod) || db.bankAccounts.length > 0);
+      const includeCard = statusShowsCardSection(initialStatus);
 
       const res = await createApplication({
         customerId: matchedCustomer?.id,
@@ -726,11 +889,11 @@ export const ApplicationTrackingPage: React.FC = () => {
         deadline,
         status: initialStatus,
         agreedAmount: Number(agreedAmount) || 0,
-        govCharge: Number(govCharge) || 0,
-        cardUsedId: cardUsedId || undefined,
-        cardHolderName: cardHolderName.trim() || undefined,
-        cardPaymentStatus,
-        cardPaidNote: cardPaidNote.trim() || undefined,
+        govCharge: includeCard ? Number(govCharge) || 0 : 0,
+        cardUsedId: includeCard ? cardUsedId || undefined : undefined,
+        cardHolderName: includeCard ? cardHolderName.trim() || undefined : undefined,
+        cardPaymentStatus: includeCard ? cardPaymentStatus : 'Not Required',
+        cardPaidNote: includeCard ? cardPaidNote.trim() || undefined : undefined,
         initialPaidAmount: Number(initialPaidAmount) || 0,
         initialPaymentMethod,
         paidByName: paidByName || matchedCustomer?.fullName || trimmedName,
@@ -1097,13 +1260,13 @@ export const ApplicationTrackingPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-2.5 text-xs font-mono-num align-top">{formatDateOnly(app.deadline, lang)}</td>
                     <td className="px-4 py-2.5 align-top"><StatusLabel status={app.status} /></td>
-                    <td className="px-4 py-2.5 text-end align-top">
+                    <td className="px-4 py-2.5 text-end align-top whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5 justify-end">
                         {(app.dueAmount > 0 || app.agreedAmount === 0) && (
                           <button
                             type="button"
                             onClick={() => openManageModal(app)}
-                            className="px-2.5 py-1 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1"
                           >
                             <Banknote className="w-3.5 h-3.5" />
                             <span>Collect</span>
@@ -1112,9 +1275,25 @@ export const ApplicationTrackingPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openManageModal(app)}
-                          className="px-3 py-1 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] rounded-lg"
+                          className="px-2.5 py-1.5 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] rounded-lg"
                         >
-                          Manage / Track
+                          Manage
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(app)}
+                          title="Edit Application"
+                          className="p-1.5 text-[#14532D] bg-[#F7FAF7] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-lg"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDeleteModal(app)}
+                          title="Delete Application"
+                          className="p-1.5 text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -1282,12 +1461,18 @@ export const ApplicationTrackingPage: React.FC = () => {
               <label className="block text-xs font-semibold mb-1">Initial App Status</label>
               <select
                 value={initialStatus}
-                onChange={(e) => setInitialStatus(e.target.value as ApplicationStatus)}
+                onChange={(e) => {
+                  const next = e.target.value as ApplicationStatus;
+                  setInitialStatus(next);
+                  if (statusShowsCardSection(next) && !cardHolderName.trim() && cardSourceMode !== 'cash') {
+                    selectCardMode('owner', 'new');
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
               >
                 <option value="New Request">New Request</option>
                 <option value="Processing">Processing</option>
-                <option value="Submitted">Submitted</option>
+                <option value="Submitted">Submitted (Enter Card)</option>
                 <option value="Confirmed">Confirmed</option>
               </select>
             </div>
@@ -1493,135 +1678,48 @@ export const ApplicationTrackingPage: React.FC = () => {
             )}
           </div>
 
-          {/* Gov Charge & Card Holder Settlement */}
-          <div className="p-3.5 bg-[#F7FAF7] border border-[#BBF7D0] rounded-xl space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
-                <CreditCard className="w-4 h-4 text-[#16A34A]" />
-                <span>2. Gov Charge &amp; Whose Card Was Used?</span>
-              </span>
-              <span className="text-xs font-mono-num text-[#6B7280]">
-                Est. Profit:{' '}
-                <strong
-                  className={
-                    (Number(agreedAmount) || 0) - (Number(govCharge) || 0) >= 0
-                      ? 'text-[#16A34A]'
-                      : 'text-[#DC2626]'
-                  }
-                >
-                  {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
-                </strong>
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-[#4B5563] mb-1.5">
-                Quick Card Select (Default: Owner Card)
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                {(
-                  [
-                    ['owner', `Owner Card`],
-                    ['staff', 'Staff / My Card'],
-                    ['other', 'Other Person'],
-                    ['cash', 'Cash / No Card'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => selectCardMode(mode, 'new')}
-                    className={`py-2 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
-                      cardSourceMode === mode
-                        ? 'bg-[#14532D] text-white border-[#14532D]'
-                        : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Gov / Portal Charge (QAR)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={govCharge}
-                  onChange={(e) => setGovCharge(e.target.value)}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg font-mono-num"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Registered Card (Optional)</label>
-                <select
-                  value={cardUsedId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setCardUsedId(id);
-                    const found = db.staffCards.find((c) => c.id === id);
-                    if (found) {
-                      const holderText = `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`;
-                      setCardHolderName(holderText);
-                      if (isOwnerCardName(holderText, activeOwnerName)) {
-                        setCardSourceMode('owner');
-                        setCardPaymentStatus('Not Required');
-                      } else {
-                        setCardSourceMode('other');
-                        setCardPaymentStatus('Unpaid');
-                      }
+          {/* Gov Charge & Card Holder Settlement — shown ONLY once status is Submitted / Confirmed / Completed */}
+          {statusShowsCardSection(initialStatus) ? (
+            <div className="p-3.5 bg-[#F7FAF7] border border-[#BBF7D0] rounded-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4 text-[#16A34A]" />
+                  <span>2. Gov Charge &amp; Whose Card Was Used?</span>
+                </span>
+                <span className="text-xs font-mono-num text-[#6B7280]">
+                  Est. Profit:{' '}
+                  <strong
+                    className={
+                      (Number(agreedAmount) || 0) - (Number(govCharge) || 0) >= 0
+                        ? 'text-[#16A34A]'
+                        : 'text-[#DC2626]'
                     }
-                  }}
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
-                >
-                  <option value="">-- Custom Name / Owner --</option>
-                  {db.staffCards.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
-                    </option>
-                  ))}
-                </select>
+                  >
+                    {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
+                  </strong>
+                </span>
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Card Holder Name</label>
-                <input
-                  value={cardHolderName}
-                  disabled={cardSourceMode === 'cash'}
-                  onChange={(e) => setCardHolderName(e.target.value)}
-                  placeholder={cardSourceMode === 'cash' ? 'Paid by cash' : `e.g. ${activeOwnerName}`}
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg disabled:bg-[#F3F4F6]"
-                />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <div>
-                <label className="block text-xs font-semibold mb-1">
-                  Card Settlement Status
+                <label className="block text-[11px] font-semibold text-[#4B5563] mb-1.5">
+                  Quick Card Select (Default: Owner Card)
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {(
                     [
-                      ['Not Required', cardSourceMode === 'owner' ? 'Owner Direct' : 'No Card'],
-                      ['Unpaid', 'Unpaid (Due)'],
-                      ['Paid', 'Paid (Done)'],
+                      ['owner', 'Owner Card'],
+                      ['staff', 'Staff / My Card'],
+                      ['other', 'Other Person'],
+                      ['cash', 'Cash / No Card'],
                     ] as const
-                  ).map(([val, label]) => (
+                  ).map(([mode, label]) => (
                     <button
-                      key={val}
+                      key={mode}
                       type="button"
-                      onClick={() => setCardPaymentStatus(val)}
+                      onClick={() => selectCardMode(mode, 'new')}
                       className={`py-2 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
-                        cardPaymentStatus === val
-                          ? val === 'Paid'
-                            ? 'bg-[#16A34A] text-white border-[#16A34A]'
-                            : val === 'Unpaid'
-                            ? 'bg-[#DC2626] text-white border-[#DC2626]'
-                            : 'bg-[#14532D] text-white border-[#14532D]'
+                        cardSourceMode === mode
+                          ? 'bg-[#14532D] text-white border-[#14532D]'
                           : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
                       }`}
                     >
@@ -1630,57 +1728,162 @@ export const ApplicationTrackingPage: React.FC = () => {
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Card / Settlement Note</label>
-                <input
-                  value={cardPaidNote}
-                  onChange={(e) => setCardPaidNote(e.target.value)}
-                  placeholder="e.g. Owner Fawran + Owner Card"
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
-                />
-              </div>
-            </div>
 
-            {/* Live 1-line Money Flow Summary */}
-            <div className="px-3 py-2 bg-white border border-[#D1FAE5] rounded-lg text-[11px] text-[#1F2937] flex flex-wrap items-center justify-between gap-2">
-              <div>
-                {Number(initialPaidAmount) > 0 ? (
-                  <>
-                    Client <strong className="font-mono-num">{formatQAR(Number(initialPaidAmount) || 0)}</strong> →{' '}
-                    <strong className={isOwnerReceivedMethod(initialPaymentMethod) ? 'text-[#14532D]' : 'text-[#B45309]'}>
-                      {formatPaymentDestination(initialPaymentMethod)}
-                      {receivedByName ? ` (${receivedByName})` : ''}
-                    </strong>
-                  </>
-                ) : (
-                  <span>Client Payment: <strong className="text-[#DC2626]">Unpaid</strong></span>
-                )}
-                {Number(govCharge) > 0 && (
-                  <>
-                    {' · '}Gov <strong className="font-mono-num">{formatQAR(Number(govCharge) || 0)}</strong> →{' '}
-                    <strong>
-                      {cardSourceMode === 'cash'
-                        ? 'Cash'
-                        : cardHolderName.trim() || 'Card'}
-                    </strong>
-                  </>
-                )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Gov / Portal Charge (QAR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={govCharge}
+                    onChange={(e) => setGovCharge(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Registered Card (Optional)</label>
+                  <select
+                    value={cardUsedId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setCardUsedId(id);
+                      const found = db.staffCards.find((c) => c.id === id);
+                      if (found) {
+                        const holderText = `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`;
+                        setCardHolderName(holderText);
+                        if (isOwnerCardName(holderText, activeOwnerName)) {
+                          setCardSourceMode('owner');
+                          setCardPaymentStatus('Not Required');
+                        } else {
+                          setCardSourceMode('other');
+                          setCardPaymentStatus('Unpaid');
+                        }
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                  >
+                    <option value="">-- Custom Name / Owner --</option>
+                    {db.staffCards.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Card Holder Name</label>
+                  <input
+                    value={cardHolderName}
+                    disabled={cardSourceMode === 'cash'}
+                    onChange={(e) => setCardHolderName(e.target.value)}
+                    placeholder={cardSourceMode === 'cash' ? 'Paid by cash' : `e.g. ${activeOwnerName}`}
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg disabled:bg-[#F3F4F6]"
+                  />
+                </div>
               </div>
-              <div className="font-bold">
-                {cardPaymentStatus === 'Unpaid' && Number(govCharge) > 0 ? (
-                  <span className="text-[#DC2626]">
-                    Due to card holder: {formatQAR(Number(govCharge) || 0)}
-                  </span>
-                ) : cardSourceMode === 'owner' && isOwnerReceivedMethod(initialPaymentMethod) && Number(initialPaidAmount) > 0 ? (
-                  <span className="text-[#16A34A]">No Repayment Needed (Owner Direct)</span>
-                ) : (
-                  <span className="text-[#16A34A]">
-                    Profit: {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
-                  </span>
-                )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Card Settlement Status
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['Not Required', cardSourceMode === 'owner' ? 'Owner Direct' : 'No Card'],
+                        ['Unpaid', 'Unpaid (Due)'],
+                        ['Paid', 'Paid (Done)'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setCardPaymentStatus(val)}
+                        className={`py-2 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                          cardPaymentStatus === val
+                            ? val === 'Paid'
+                              ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                              : val === 'Unpaid'
+                              ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                              : 'bg-[#14532D] text-white border-[#14532D]'
+                            : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Card / Settlement Note</label>
+                  <input
+                    value={cardPaidNote}
+                    onChange={(e) => setCardPaidNote(e.target.value)}
+                    placeholder="e.g. Owner Fawran + Owner Card"
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                  />
+                </div>
+              </div>
+
+              {/* Live 1-line Money Flow Summary */}
+              <div className="px-3 py-2 bg-white border border-[#D1FAE5] rounded-lg text-[11px] text-[#1F2937] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {Number(initialPaidAmount) > 0 ? (
+                    <>
+                      Client <strong className="font-mono-num">{formatQAR(Number(initialPaidAmount) || 0)}</strong> →{' '}
+                      <strong className={isOwnerReceivedMethod(initialPaymentMethod) ? 'text-[#14532D]' : 'text-[#B45309]'}>
+                        {formatPaymentDestination(initialPaymentMethod)}
+                        {receivedByName ? ` (${receivedByName})` : ''}
+                      </strong>
+                    </>
+                  ) : (
+                    <span>Client Payment: <strong className="text-[#DC2626]">Unpaid</strong></span>
+                  )}
+                  {Number(govCharge) > 0 && (
+                    <>
+                      {' · '}Gov <strong className="font-mono-num">{formatQAR(Number(govCharge) || 0)}</strong> →{' '}
+                      <strong>
+                        {cardSourceMode === 'cash'
+                          ? 'Cash'
+                          : cardHolderName.trim() || 'Card'}
+                      </strong>
+                    </>
+                  )}
+                </div>
+                <div className="font-bold">
+                  {cardPaymentStatus === 'Unpaid' && Number(govCharge) > 0 ? (
+                    <span className="text-[#DC2626]">
+                      Due to card holder: {formatQAR(Number(govCharge) || 0)}
+                    </span>
+                  ) : cardSourceMode === 'owner' && isOwnerReceivedMethod(initialPaymentMethod) && Number(initialPaidAmount) > 0 ? (
+                    <span className="text-[#16A34A]">No Repayment Needed (Owner Direct)</span>
+                  ) : (
+                    <span className="text-[#16A34A]">
+                      Profit: {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="px-3.5 py-2.5 bg-[#F7FAF7] border border-dashed border-[#BBF7D0] rounded-xl text-xs text-[#4B5563] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                No card needed for <strong>{initialStatus}</strong>. Card &amp; Gov Charge options appear automatically when you select <strong>Submitted</strong>.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInitialStatus('Submitted');
+                  selectCardMode('owner', 'new');
+                }}
+                className="text-xs font-bold text-[#14532D] hover:underline shrink-0"
+              >
+                Already Submitted?
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -1908,7 +2111,32 @@ export const ApplicationTrackingPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Gov Charge & Card Holder Reimbursement Panel */}
+              {/* Gov Charge & Card Holder Reimbursement Panel — hidden until Submitted (or if card already saved) */}
+              {!statusShowsCardSection(liveApp.status) &&
+              liveApp.govCharge <= 0 &&
+              !liveApp.cardHolderName ? (
+                <div className="p-4 border border-dashed border-[#BBF7D0] bg-[#F7FAF7] rounded-xl flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs text-[#4B5563]">
+                    <div className="font-bold text-[#14532D] mb-0.5">
+                      Card Not Used Yet ({liveApp.status})
+                    </div>
+                    <div>
+                      Mark this application as <strong>Submitted</strong> to record Gov Charge &amp; which card was used.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      selectCardMode('owner', 'edit', liveApp.assignedStaffId);
+                      void updateApplicationStatus(liveApp.id, 'Submitted', 'Submitted to portal — ready to record card');
+                    }}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg shrink-0"
+                  >
+                    Mark Submitted &amp; Enter Card
+                  </button>
+                </div>
+              ) : (
               <div className="p-4 border border-[#BBF7D0] bg-[#F7FAF7] rounded-xl space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D1FAE5]">
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#14532D]">
@@ -2072,6 +2300,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Update Application Status */}
               <div className="space-y-2 p-3.5 border border-[#E5E7EB] rounded-xl">
@@ -2139,6 +2368,304 @@ export const ApplicationTrackingPage: React.FC = () => {
             </div>
           );
         })()}
+      </Modal>
+
+      {/* Edit Application Modal */}
+      <Modal
+        open={Boolean(editingApp)}
+        onClose={() => setEditingApp(null)}
+        title={editingApp ? `Edit Application · ${editingApp.applicationNumber}` : ''}
+        maxWidth="max-w-2xl"
+      >
+        {editingApp && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Service / Application Name *</label>
+                <input
+                  required
+                  value={formServiceName}
+                  onChange={(e) => setFormServiceName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Category Tag</label>
+                <input
+                  value={formCategoryLabel}
+                  onChange={(e) => setFormCategoryLabel(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Client / Customer Name *</label>
+                <input
+                  required
+                  value={formCustomerName}
+                  onChange={(e) => setFormCustomerName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Phone / Mobile</label>
+                <input
+                  value={formApplicantPhone}
+                  onChange={(e) => setFormApplicantPhone(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Total Service Fee (QAR) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={formAgreedAmount}
+                  onChange={(e) => setFormAgreedAmount(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg font-mono-num"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">App Status</label>
+                <select
+                  value={formStatus}
+                  onChange={(e) => {
+                    const next = e.target.value as ApplicationStatus;
+                    setFormStatus(next);
+                    if (statusShowsCardSection(next) && !formCardHolderName.trim() && formCardMode !== 'cash') {
+                      selectFormCardMode('owner');
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                >
+                  <option value="New Request">New Request</option>
+                  <option value="Processing">Processing</option>
+                  <option value="Submitted">Submitted</option>
+                  <option value="Confirmed">Confirmed</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Rejected">Rejected</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Gov / Bank Ref #</label>
+                <input
+                  value={formReferenceNumber}
+                  onChange={(e) => setFormReferenceNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Deadline</label>
+                <input
+                  type="date"
+                  required
+                  value={formDeadline}
+                  onChange={(e) => setFormDeadline(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Assigned Staff</label>
+                <select
+                  value={formAssignedStaffId}
+                  disabled={isStaffOnly}
+                  onChange={(e) => setFormAssignedStaffId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg disabled:bg-[#F3F4F6]"
+                >
+                  {db.staff.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.fullName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {statusShowsCardSection(formStatus) || editingApp.govCharge > 0 || Boolean(editingApp.cardHolderName) ? (
+              <div className="p-3.5 bg-[#F7FAF7] border border-[#BBF7D0] rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 text-[#16A34A]" />
+                    <span>Gov Charge &amp; Card Used</span>
+                  </span>
+                  <span className="text-xs font-mono-num text-[#16A34A] font-bold">
+                    Est. Profit: {formatQAR((Number(formAgreedAmount) || 0) - (Number(formGovCharge) || 0))}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      ['owner', 'Owner Card'],
+                      ['staff', 'Staff / My Card'],
+                      ['other', 'Other Person'],
+                      ['cash', 'Cash / No Card'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => selectFormCardMode(mode)}
+                      className={`py-1.5 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                        formCardMode === mode
+                          ? 'bg-[#14532D] text-white border-[#14532D]'
+                          : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Gov Charge (QAR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={formGovCharge}
+                      onChange={(e) => setFormGovCharge(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Card Holder Name</label>
+                    <input
+                      value={formCardHolderName}
+                      disabled={formCardMode === 'cash'}
+                      onChange={(e) => setFormCardHolderName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg disabled:bg-[#F3F4F6]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Settlement Status</label>
+                    <select
+                      value={formCardStatus}
+                      onChange={(e) => setFormCardStatus(e.target.value as ApplicationCardPaymentStatus)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                    >
+                      <option value="Not Required">Owner Direct / No Card</option>
+                      <option value="Unpaid">Unpaid (Due)</option>
+                      <option value="Paid">Paid (Done)</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Card / Settlement Note</label>
+                  <input
+                    value={formCardNote}
+                    onChange={(e) => setFormCardNote(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="px-3.5 py-2.5 bg-[#F7FAF7] border border-dashed border-[#BBF7D0] rounded-xl text-xs text-[#4B5563]">
+                No card needed for <strong>{formStatus}</strong>. Change status to <strong>Submitted</strong> to enter Gov Charge &amp; Card Used.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Documents (comma separated)</label>
+                <input
+                  value={formDocuments}
+                  onChange={(e) => setFormDocuments(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{t.notes}</label>
+                <input
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingApp(null)}
+                className="px-4 py-2 text-xs font-semibold border border-[#E5E7EB] rounded-lg"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg disabled:opacity-60"
+              >
+                {submitting ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Delete Application Confirmation Modal */}
+      <Modal
+        open={Boolean(deletingApp)}
+        onClose={() => setDeletingApp(null)}
+        title={deletingApp ? `Delete Application · ${deletingApp.applicationNumber}` : ''}
+        maxWidth="max-w-md"
+      >
+        {deletingApp && (
+          <div className="space-y-4">
+            <div className="p-3.5 bg-[#FEF2F2] border border-[#FECACA] rounded-xl text-xs text-[#991B1B] space-y-1">
+              <div className="font-bold">Are you sure you want to delete this application?</div>
+              <div>
+                Client: <strong>{deletingApp.customerName}</strong> · Service:{' '}
+                <strong>{deletingApp.serviceName}</strong>
+              </div>
+              <div>
+                Fee: <strong className="font-mono-num">{formatQAR(deletingApp.agreedAmount)}</strong> · Paid:{' '}
+                <strong className="font-mono-num">{formatQAR(deletingApp.paidAmount)}</strong>
+              </div>
+              <div>
+                Any ledger-posted payment for this application will be reversed automatically.
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#4B5563] mb-1">
+                Reason (Optional)
+              </label>
+              <input
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="e.g. Duplicate entry / client cancelled"
+                className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingApp(null)}
+                className="px-4 py-2 text-xs font-semibold border border-[#E5E7EB] rounded-lg"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleConfirmDelete()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg disabled:opacity-60"
+              >
+                {submitting ? 'Deleting...' : 'Delete Application'}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

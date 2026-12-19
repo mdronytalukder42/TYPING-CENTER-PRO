@@ -16,6 +16,7 @@ import {
   createInvoiceAtomicRpc,
   createStaffAtomicRpc,
   createStaffWithLoginNoEmailRpc,
+  deleteApplicationAtomicRpc,
   deleteInvoiceAtomicRpc,
   deleteServiceRow,
   fetchFullDatabaseState,
@@ -43,6 +44,7 @@ import {
   toggleBankReconcileRow,
   toggleStaffCardStatusRow,
   updateApplicationStatusRow,
+  updateApplicationAtomicRpc,
   updateApplicationCardSettlementRpc,
   updateCustomerRow,
   updateInvoiceAtomicRpc,
@@ -360,6 +362,28 @@ interface AppContextValue {
     status: ApplicationStatus,
     note?: string
   ) => Promise<ActionResult>;
+  updateApplication: (
+    appId: string,
+    data: {
+      serviceName: string;
+      categoryLabel?: string;
+      customerName: string;
+      applicantPhone?: string;
+      assignedStaffId?: string;
+      referenceNumber?: string;
+      deadline: string;
+      status: ApplicationStatus;
+      agreedAmount: number;
+      govCharge: number;
+      cardUsedId?: string;
+      cardHolderName?: string;
+      cardPaymentStatus: ApplicationCardPaymentStatus;
+      cardPaidNote?: string;
+      documents?: string[];
+      notes?: string;
+    }
+  ) => Promise<ActionResult>;
+  deleteApplication: (appId: string, reason?: string) => Promise<ActionResult>;
   updateApplicationCardSettlement: (params: {
     appId: string;
     govCharge: number;
@@ -1818,6 +1842,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateApplication = async (
+    appId: string,
+    data: {
+      serviceName: string;
+      categoryLabel?: string;
+      customerName: string;
+      applicantPhone?: string;
+      assignedStaffId?: string;
+      referenceNumber?: string;
+      deadline: string;
+      status: ApplicationStatus;
+      agreedAmount: number;
+      govCharge: number;
+      cardUsedId?: string;
+      cardHolderName?: string;
+      cardPaymentStatus: ApplicationCardPaymentStatus;
+      cardPaidNote?: string;
+      documents?: string[];
+      notes?: string;
+    }
+  ): Promise<ActionResult> => {
+    if (!currentUser) return notify('error', 'Not authenticated.');
+    const existing = db.applications.find((a) => a.id === appId);
+    if (!existing) return notify('error', 'Application not found.');
+    try {
+      await updateApplicationAtomicRpc(appId, data);
+      await refreshData();
+      return notify('success', `Application ${existing.applicationNumber} updated.`);
+    } catch (err) {
+      const msg = errMessage(err, 'Failed to update application.');
+      if (msg.includes('update_application_atomic') || msg.includes('PGRST202')) {
+        return notify(
+          'error',
+          'Run supabase/migrations/008_application_edit_delete.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
+    }
+  };
+
+  const deleteApplication = async (
+    appId: string,
+    reason = 'Deleted from Application Tracking'
+  ): Promise<ActionResult> => {
+    if (!currentUser) return notify('error', 'Not authenticated.');
+    const existing = db.applications.find((a) => a.id === appId);
+    if (!existing) return notify('error', 'Application not found.');
+    try {
+      await deleteApplicationAtomicRpc(appId, reason);
+      await refreshData();
+      return notify('success', `Application ${existing.applicationNumber} deleted.`);
+    } catch (err) {
+      const msg = errMessage(err, 'Failed to delete application.');
+      if (msg.includes('delete_application_atomic') || msg.includes('PGRST202')) {
+        return notify(
+          'error',
+          'Run supabase/migrations/008_application_edit_delete.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
+    }
+  };
+
   const updateApplicationCardSettlement = async (params: {
     appId: string;
     govCharge: number;
@@ -1958,6 +2045,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleBankReconcile,
     createApplication,
     updateApplicationStatus,
+    updateApplication,
+    deleteApplication,
     updateApplicationCardSettlement,
     recordApplicationPayment,
     updateSettings,

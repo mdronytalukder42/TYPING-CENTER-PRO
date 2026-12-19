@@ -1536,6 +1536,30 @@ export async function updateApplicationCardSettlementRpc(params: {
   if (error) throw error;
 }
 
+export async function updateApplicationAtomicRpc(
+  appId: string,
+  payload: unknown
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.rpc('update_application_atomic', {
+    p_app_id: appId,
+    p_payload: payload,
+  });
+  if (error) throw error;
+}
+
+export async function deleteApplicationAtomicRpc(
+  appId: string,
+  reason: string
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.rpc('delete_application_atomic', {
+    p_app_id: appId,
+    p_reason: reason,
+  });
+  if (error) throw error;
+}
+
 export async function updateSettingsRow(
   actor: Profile,
   current: CenterSettings,
