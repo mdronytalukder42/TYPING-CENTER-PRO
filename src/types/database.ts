@@ -373,6 +373,7 @@ export type ApplicationStatus =
   | 'Cancelled';
 
 export type ApplicationPaymentStatus = 'Unpaid' | 'Partially Paid' | 'Paid';
+export type ApplicationCardPaymentStatus = 'Not Required' | 'Unpaid' | 'Paid';
 
 export interface ApplicationPaymentLog {
   id: string;
@@ -414,6 +415,12 @@ export interface CustomerApplication {
   paidAmount: number;
   dueAmount: number;
   paymentStatus: ApplicationPaymentStatus;
+  govCharge: number;
+  cardUsedId?: string;
+  cardHolderName?: string;
+  cardPaymentStatus: ApplicationCardPaymentStatus;
+  cardPaidAt?: string;
+  cardPaidNote?: string;
   paymentLogs: ApplicationPaymentLog[];
   notes?: string;
   documents: string[];

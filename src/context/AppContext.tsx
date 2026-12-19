@@ -42,6 +42,7 @@ import {
   toggleBankReconcileRow,
   toggleStaffCardStatusRow,
   updateApplicationStatusRow,
+  updateApplicationCardSettlementRpc,
   updateCustomerRow,
   updateOnlinePaymentStatusRow,
   updateOwnEmailRow,
@@ -52,6 +53,7 @@ import {
 } from '../services/supabaseDb';
 import { formatDisplayLoginId, normalizeLoginId } from '../utils/authId';
 import {
+  ApplicationCardPaymentStatus,
   ApplicationStatus,
   BankAccount,
   BankTransactionType,
@@ -324,6 +326,11 @@ interface AppContextValue {
     deadline: string;
     status?: ApplicationStatus;
     agreedAmount: number;
+    govCharge?: number;
+    cardUsedId?: string;
+    cardHolderName?: string;
+    cardPaymentStatus?: ApplicationCardPaymentStatus;
+    cardPaidNote?: string;
     initialPaidAmount?: number;
     initialPaymentMethod?: PaymentMethodType;
     paidByName?: string;
@@ -337,6 +344,14 @@ interface AppContextValue {
     status: ApplicationStatus,
     note?: string
   ) => Promise<ActionResult>;
+  updateApplicationCardSettlement: (params: {
+    appId: string;
+    govCharge: number;
+    cardUsedId?: string;
+    cardHolderName?: string;
+    cardPaymentStatus: ApplicationCardPaymentStatus;
+    cardPaidNote?: string;
+  }) => Promise<ActionResult>;
   recordApplicationPayment: (params: {
     appId: string;
     amount: number;
@@ -1671,6 +1686,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deadline: string;
     status?: ApplicationStatus;
     agreedAmount: number;
+    govCharge?: number;
+    cardUsedId?: string;
+    cardHolderName?: string;
+    cardPaymentStatus?: ApplicationCardPaymentStatus;
+    cardPaidNote?: string;
     initialPaidAmount?: number;
     initialPaymentMethod?: PaymentMethodType;
     paidByName?: string;
@@ -1708,6 +1728,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return notify('success', `Application ${existing.applicationNumber} marked ${status}.`);
     } catch (err) {
       return notify('error', errMessage(err, 'Failed to update application status.'));
+    }
+  };
+
+  const updateApplicationCardSettlement = async (params: {
+    appId: string;
+    govCharge: number;
+    cardUsedId?: string;
+    cardHolderName?: string;
+    cardPaymentStatus: ApplicationCardPaymentStatus;
+    cardPaidNote?: string;
+  }): Promise<ActionResult> => {
+    if (!currentUser) return notify('error', 'Not authenticated.');
+    const existing = db.applications.find((a) => a.id === params.appId);
+    if (!existing) return notify('error', 'Application not found.');
+    try {
+      await updateApplicationCardSettlementRpc(params);
+      await refreshData();
+      return notify(
+        'success',
+        `Card settlement updated (${params.cardPaymentStatus}) for ${existing.applicationNumber}.`
+      );
+    } catch (err) {
+      const msg = errMessage(err, 'Failed to update card settlement.');
+      if (msg.includes('update_application_card_settlement') || msg.includes('PGRST202')) {
+        return notify(
+          'error',
+          'Run supabase/migrations/005_application_card_gov_fee.sql once in Supabase SQL Editor first.'
+        );
+      }
+      return notify('error', msg);
     }
   };
 
@@ -1806,6 +1856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleBankReconcile,
     createApplication,
     updateApplicationStatus,
+    updateApplicationCardSettlement,
     recordApplicationPayment,
     updateSettings,
   };

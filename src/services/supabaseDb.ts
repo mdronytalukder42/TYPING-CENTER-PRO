@@ -1,5 +1,6 @@
 import { DEFAULT_EMPTY_SETTINGS, supabase } from '../lib/supabase';
 import {
+  ApplicationCardPaymentStatus,
   ApplicationPaymentLog,
   ApplicationPaymentStatus,
   ApplicationStatus,
@@ -636,6 +637,12 @@ export async function fetchFullDatabaseState(currentProfile: Profile): Promise<D
       paidAmount,
       dueAmount,
       paymentStatus: (r.payment_status as ApplicationPaymentStatus) ?? 'Unpaid',
+      govCharge: num(r.gov_charge),
+      cardUsedId: r.card_used_id ? String(r.card_used_id) : undefined,
+      cardHolderName: r.card_holder_name ? String(r.card_holder_name) : undefined,
+      cardPaymentStatus: (r.card_payment_status as ApplicationCardPaymentStatus) ?? 'Not Required',
+      cardPaidAt: r.card_paid_at ? String(r.card_paid_at) : undefined,
+      cardPaidNote: r.card_paid_note ? String(r.card_paid_note) : undefined,
       paymentLogs: appPaymentsByApp.get(id) ?? [],
       notes: r.notes ? String(r.notes) : undefined,
       documents: Array.isArray(r.documents) ? r.documents.map(String) : [],
@@ -1456,6 +1463,26 @@ export async function recordApplicationPaymentRpc(params: {
     p_post_to_ledger: params.postToLedger,
     p_bank_account_id: params.bankAccountId || null,
     p_note: params.note || null,
+  });
+  if (error) throw error;
+}
+
+export async function updateApplicationCardSettlementRpc(params: {
+  appId: string;
+  govCharge: number;
+  cardUsedId?: string;
+  cardHolderName?: string;
+  cardPaymentStatus: ApplicationCardPaymentStatus;
+  cardPaidNote?: string;
+}): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.rpc('update_application_card_settlement', {
+    p_app_id: params.appId,
+    p_gov_charge: params.govCharge,
+    p_card_used_id: params.cardUsedId || null,
+    p_card_holder_name: params.cardHolderName || null,
+    p_card_payment_status: params.cardPaymentStatus,
+    p_card_paid_note: params.cardPaidNote || null,
   });
   if (error) throw error;
 }

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, CheckSquare, FileSpreadsheet, Plus, Square, Wallet } from 'lucide-react';
+import { Banknote, CheckCircle2, CheckSquare, CreditCard, FileSpreadsheet, Plus, Square, Wallet } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, SearchInput, StatCard, StatusLabel } from '../components/ui/Primitives';
 import { useApp } from '../context/AppContext';
 import {
+  ApplicationCardPaymentStatus,
   ApplicationPaymentStatus,
   ApplicationStatus,
   BankTransactionType,
@@ -292,11 +293,21 @@ export const BankAccountsPage: React.FC = () => {
 };
 
 export const ApplicationTrackingPage: React.FC = () => {
-  const { db, currentUser, t, lang, createApplication, updateApplicationStatus, recordApplicationPayment } = useApp();
+  const {
+    db,
+    currentUser,
+    t,
+    lang,
+    createApplication,
+    updateApplicationStatus,
+    updateApplicationCardSettlement,
+    recordApplicationPayment,
+  } = useApp();
   const isStaffOnly = currentUser?.role === 'STAFF';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ApplicationStatus>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | ApplicationPaymentStatus>('all');
+  const [cardFilter, setCardFilter] = useState<'all' | ApplicationCardPaymentStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showNew, setShowNew] = useState(false);
   const [selectedApp, setSelectedApp] = useState<CustomerApplication | null>(null);
@@ -316,6 +327,11 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [referenceNumber, setReferenceNumber] = useState('');
   const [deadline, setDeadline] = useState(new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10));
   const [agreedAmount, setAgreedAmount] = useState('700');
+  const [govCharge, setGovCharge] = useState('0');
+  const [cardUsedId, setCardUsedId] = useState('');
+  const [cardHolderName, setCardHolderName] = useState('');
+  const [cardPaymentStatus, setCardPaymentStatus] = useState<ApplicationCardPaymentStatus>('Not Required');
+  const [cardPaidNote, setCardPaidNote] = useState('');
   const [initialPaidAmount, setInitialPaidAmount] = useState('0');
   const [initialPaymentMethod, setInitialPaymentMethod] = useState<PaymentMethodType>('Cash');
   const [paidByName, setPaidByName] = useState('');
@@ -332,6 +348,11 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [collectBankId, setCollectBankId] = useState('');
   const [collectNote, setCollectNote] = useState('');
   const [collectPostLedger, setCollectPostLedger] = useState(true);
+  const [editGovCharge, setEditGovCharge] = useState('0');
+  const [editCardId, setEditCardId] = useState('');
+  const [editCardHolder, setEditCardHolder] = useState('');
+  const [editCardStatus, setEditCardStatus] = useState<ApplicationCardPaymentStatus>('Not Required');
+  const [editCardNote, setEditCardNote] = useState('');
 
   useEffect(() => {
     if (currentUser?.staffId) {
@@ -364,7 +385,21 @@ export const ApplicationTrackingPage: React.FC = () => {
     const totalAgreed = visibleApps.reduce((s, a) => s + a.agreedAmount, 0);
     const totalPaid = visibleApps.reduce((s, a) => s + a.paidAmount, 0);
     const totalDue = visibleApps.reduce((s, a) => s + a.dueAmount, 0);
-    return { total, inProgress, confirmedOrDone, rejected, totalAgreed, totalPaid, totalDue };
+    const totalCardUnpaid = visibleApps
+      .filter((a) => a.cardPaymentStatus === 'Unpaid')
+      .reduce((s, a) => s + a.govCharge, 0);
+    const countCardUnpaid = visibleApps.filter((a) => a.cardPaymentStatus === 'Unpaid').length;
+    return {
+      total,
+      inProgress,
+      confirmedOrDone,
+      rejected,
+      totalAgreed,
+      totalPaid,
+      totalDue,
+      totalCardUnpaid,
+      countCardUnpaid,
+    };
   }, [visibleApps]);
 
   const filtered = useMemo(() => {
@@ -372,6 +407,7 @@ export const ApplicationTrackingPage: React.FC = () => {
     return visibleApps.filter((a) => {
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (paymentFilter !== 'all' && a.paymentStatus !== paymentFilter) return false;
+      if (cardFilter !== 'all' && a.cardPaymentStatus !== cardFilter) return false;
       if (categoryFilter !== 'all') {
         const hay = `${a.categoryLabel ?? ''} ${a.serviceName}`.toLowerCase();
         if (categoryFilter === 'KSA Visa' && !hay.includes('ksa')) return false;
@@ -387,10 +423,11 @@ export const ApplicationTrackingPage: React.FC = () => {
         a.serviceName.toLowerCase().includes(q) ||
         (a.categoryLabel ?? '').toLowerCase().includes(q) ||
         (a.referenceNumber ?? '').toLowerCase().includes(q) ||
+        (a.cardHolderName ?? '').toLowerCase().includes(q) ||
         payerNames.includes(q)
       );
     });
-  }, [visibleApps, statusFilter, paymentFilter, categoryFilter, search]);
+  }, [visibleApps, statusFilter, paymentFilter, cardFilter, categoryFilter, search]);
 
   const applyPreset = (mode: 'ksa' | 'cbq' | 'catalog' | 'custom') => {
     setEntryMode(mode);
@@ -400,6 +437,7 @@ export const ApplicationTrackingPage: React.FC = () => {
       setServiceName('KSA Visa Application');
       setCategoryLabel('KSA Visa');
       setAgreedAmount(String(ksaSrv?.defaultPrice ?? 700));
+      setGovCharge(String(ksaSrv?.governmentFee ?? 0));
       setDocList('Passport_Copy.pdf, QID_Copy.pdf, Photo.jpg');
     } else if (mode === 'cbq') {
       const cbqSrv = db.services.find((s) => s.nameEn.toLowerCase().includes('cbq'));
@@ -407,6 +445,7 @@ export const ApplicationTrackingPage: React.FC = () => {
       setServiceName('Corporate CBQ Bank Account Opening');
       setCategoryLabel('Corporate CBQ Bank');
       setAgreedAmount(String(cbqSrv?.defaultPrice ?? 850));
+      setGovCharge(String(cbqSrv?.governmentFee ?? 0));
       setDocList('CR_Copy.pdf, Computer_Card.pdf, Signatory_QID.pdf, CBQ_Form.pdf');
     } else if (mode === 'catalog') {
       const first = db.services[0];
@@ -416,12 +455,14 @@ export const ApplicationTrackingPage: React.FC = () => {
         const cat = db.serviceCategories.find((c) => c.id === first.categoryId);
         setCategoryLabel(cat?.nameEn ?? '');
         setAgreedAmount(String(first.defaultPrice));
+        setGovCharge(String(first.governmentFee));
       }
     } else {
       setServiceId('');
       setServiceName('');
       setCategoryLabel('');
       setAgreedAmount('0');
+      setGovCharge('0');
     }
   };
 
@@ -432,6 +473,10 @@ export const ApplicationTrackingPage: React.FC = () => {
     setApplicantPhone('');
     setInitialStatus('Submitted');
     setInitialPaidAmount('0');
+    setCardUsedId('');
+    setCardHolderName('');
+    setCardPaymentStatus('Not Required');
+    setCardPaidNote('');
     setPaidByName('');
     setReferenceNumber('');
     setRelatedInvoiceId('');
@@ -447,6 +492,11 @@ export const ApplicationTrackingPage: React.FC = () => {
     setCollectMethod('Cash');
     setCollectNote('');
     setCollectPostLedger(!app.relatedInvoiceId);
+    setEditGovCharge(String(app.govCharge ?? 0));
+    setEditCardId(app.cardUsedId ?? '');
+    setEditCardHolder(app.cardHolderName ?? '');
+    setEditCardStatus(app.cardPaymentStatus ?? 'Not Required');
+    setEditCardNote(app.cardPaidNote ?? '');
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -472,6 +522,11 @@ export const ApplicationTrackingPage: React.FC = () => {
         deadline,
         status: initialStatus,
         agreedAmount: Number(agreedAmount) || 0,
+        govCharge: Number(govCharge) || 0,
+        cardUsedId: cardUsedId || undefined,
+        cardHolderName: cardHolderName.trim() || undefined,
+        cardPaymentStatus,
+        cardPaidNote: cardPaidNote.trim() || undefined,
         initialPaidAmount: Number(initialPaidAmount) || 0,
         initialPaymentMethod,
         paidByName: paidByName || matchedCustomer?.fullName || trimmedName,
@@ -482,6 +537,30 @@ export const ApplicationTrackingPage: React.FC = () => {
       });
       if (res.ok) {
         setShowNew(false);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveCardSettlement = async (
+    app: CustomerApplication,
+    overrideStatus?: ApplicationCardPaymentStatus
+  ) => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const nextStatus = overrideStatus ?? editCardStatus;
+      const res = await updateApplicationCardSettlement({
+        appId: app.id,
+        govCharge: Number(editGovCharge) || 0,
+        cardUsedId: editCardId || undefined,
+        cardHolderName: editCardHolder.trim() || undefined,
+        cardPaymentStatus: nextStatus,
+        cardPaidNote: editCardNote.trim() || undefined,
+      });
+      if (res.ok && overrideStatus) {
+        setEditCardStatus(overrideStatus);
       }
     } finally {
       setSubmitting(false);
@@ -524,6 +603,10 @@ export const ApplicationTrackingPage: React.FC = () => {
         Category: a.categoryLabel || '',
         PortalRef: a.referenceNumber || '',
         AgreedQAR: a.agreedAmount,
+        GovChargeQAR: a.govCharge,
+        NetProfitQAR: Math.max(0, a.agreedAmount - a.govCharge),
+        CardHolder: a.cardHolderName || '',
+        CardPaymentStatus: a.cardPaymentStatus,
         PaidQAR: a.paidAmount,
         DueQAR: a.dueAmount,
         PaymentStatus: a.paymentStatus,
@@ -561,13 +644,14 @@ export const ApplicationTrackingPage: React.FC = () => {
       />
 
       {/* Financial & Status Overview */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         <StatCard
           label="Total Applications"
           value={String(summary.total)}
           onClick={() => {
             setStatusFilter('all');
             setPaymentFilter('all');
+            setCardFilter('all');
           }}
         />
         <StatCard
@@ -600,6 +684,13 @@ export const ApplicationTrackingPage: React.FC = () => {
           tone={summary.totalDue > 0 ? 'warning' : 'default'}
           onClick={() => setPaymentFilter('Unpaid')}
         />
+        <StatCard
+          label="Card Due (Gov)"
+          value={formatQAR(summary.totalCardUnpaid)}
+          tone={summary.totalCardUnpaid > 0 ? 'danger' : 'default'}
+          subtext={`${summary.countCardUnpaid} unpaid`}
+          onClick={() => setCardFilter('Unpaid')}
+        />
       </div>
 
       {/* Filters */}
@@ -607,7 +698,7 @@ export const ApplicationTrackingPage: React.FC = () => {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Search APP #, customer, payer name, phone, KSA / CBQ, portal ref..."
+          placeholder="Search APP #, customer, payer, card holder, KSA / CBQ, portal ref..."
         />
         <select
           value={categoryFilter}
@@ -638,10 +729,20 @@ export const ApplicationTrackingPage: React.FC = () => {
           onChange={(e) => setPaymentFilter(e.target.value as 'all' | ApplicationPaymentStatus)}
           className="px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white"
         >
-          <option value="all">{t.all} Payments</option>
+          <option value="all">{t.all} Client Payments</option>
           <option value="Unpaid">Unpaid</option>
           <option value="Partially Paid">Partially Paid</option>
           <option value="Paid">Paid</option>
+        </select>
+        <select
+          value={cardFilter}
+          onChange={(e) => setCardFilter(e.target.value as 'all' | ApplicationCardPaymentStatus)}
+          className="px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white"
+        >
+          <option value="all">{t.all} Card Status</option>
+          <option value="Unpaid">Card Unpaid (Due)</option>
+          <option value="Paid">Card Paid (Settled)</option>
+          <option value="Not Required">No Card / N/A</option>
         </select>
       </div>
 
@@ -655,7 +756,8 @@ export const ApplicationTrackingPage: React.FC = () => {
                 <th className="text-start px-4 py-3">App #</th>
                 <th className="text-start px-4 py-3">Applicant / Customer</th>
                 <th className="text-start px-4 py-3">Service &amp; Portal Ref</th>
-                <th className="text-start px-4 py-3">Payment &amp; Payer</th>
+                <th className="text-start px-4 py-3">Gov Charge &amp; Card</th>
+                <th className="text-start px-4 py-3">Client Payment</th>
                 <th className="text-start px-4 py-3">Deadline</th>
                 <th className="text-start px-4 py-3">App Status</th>
                 <th className="text-end px-4 py-3">{t.actions}</th>
@@ -665,6 +767,7 @@ export const ApplicationTrackingPage: React.FC = () => {
               {filtered.map((app) => {
                 const stf = db.staff.find((s) => s.id === app.assignedStaffId);
                 const latestLog = app.paymentLogs[0];
+                const netProfit = app.agreedAmount - app.govCharge;
                 return (
                   <tr key={app.id} className="hover:bg-[#F7FAF7]/60">
                     <td className="px-4 py-2.5 align-top">
@@ -683,6 +786,28 @@ export const ApplicationTrackingPage: React.FC = () => {
                         {app.categoryLabel ? `${app.categoryLabel} · ` : ''}
                         {app.referenceNumber || 'No portal ref'}
                       </div>
+                    </td>
+                    <td className="px-4 py-2.5 text-xs align-top">
+                      <div className="font-mono-num font-semibold text-[#1F2937]">
+                        Gov: {formatQAR(app.govCharge)}
+                      </div>
+                      <div className="text-[11px] text-[#16A34A] font-mono-num">
+                        Profit: {formatQAR(netProfit)}
+                      </div>
+                      {app.cardHolderName ? (
+                        <div className="text-[11px] text-[#4B5563] mt-0.5 truncate max-w-[180px]" title={app.cardHolderName}>
+                          Card: {app.cardHolderName}
+                        </div>
+                      ) : null}
+                      {app.cardPaymentStatus === 'Unpaid' ? (
+                        <span className="inline-flex items-center mt-0.5 text-[11px] font-bold text-[#DC2626]">
+                          Card Unpaid
+                        </span>
+                      ) : app.cardPaymentStatus === 'Paid' ? (
+                        <span className="inline-flex items-center mt-0.5 text-[11px] font-bold text-[#16A34A]">
+                          Card Paid
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-2.5 text-xs align-top">
                       <div className="flex items-center gap-2">
@@ -779,6 +904,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                     const cat = db.serviceCategories.find((c) => c.id === s.categoryId);
                     setCategoryLabel(cat?.nameEn ?? '');
                     setAgreedAmount(String(s.defaultPrice));
+                    setGovCharge(String(s.governmentFee));
                   }
                 }}
                 className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg"
@@ -1042,6 +1168,141 @@ export const ApplicationTrackingPage: React.FC = () => {
             )}
           </div>
 
+          {/* Gov Charge & Card Holder Settlement */}
+          <div className="p-3.5 bg-[#F7FAF7] border border-[#BBF7D0] rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#14532D] inline-flex items-center gap-1.5">
+                <CreditCard className="w-4 h-4 text-[#16A34A]" />
+                <span>Gov Charge &amp; Card Used (Settlement Tracking)</span>
+              </span>
+              <span className="text-xs font-mono-num text-[#6B7280]">
+                Est. Profit:{' '}
+                <strong
+                  className={
+                    (Number(agreedAmount) || 0) - (Number(govCharge) || 0) >= 0
+                      ? 'text-[#16A34A]'
+                      : 'text-[#DC2626]'
+                  }
+                >
+                  {formatQAR((Number(agreedAmount) || 0) - (Number(govCharge) || 0))}
+                </strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Gov / Portal Charge (QAR)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={govCharge}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setGovCharge(nextVal);
+                    if (
+                      Number(nextVal) > 0 &&
+                      cardPaymentStatus === 'Not Required' &&
+                      (cardUsedId || cardHolderName.trim())
+                    ) {
+                      setCardPaymentStatus('Unpaid');
+                    }
+                  }}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Select Registered Card</label>
+                <select
+                  value={cardUsedId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setCardUsedId(id);
+                    const found = db.staffCards.find((c) => c.id === id);
+                    if (found) {
+                      setCardHolderName(
+                        `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`
+                      );
+                      if (cardPaymentStatus === 'Not Required') {
+                        setCardPaymentStatus('Unpaid');
+                      }
+                    } else if (!id) {
+                      setCardHolderName('');
+                      setCardPaymentStatus('Not Required');
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                >
+                  <option value="">-- Custom Name / No Card --</option>
+                  {db.staffCards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Card Holder Name (Whose Card?)</label>
+                <input
+                  value={cardHolderName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCardHolderName(val);
+                    if (val.trim() && cardPaymentStatus === 'Not Required') {
+                      setCardPaymentStatus('Unpaid');
+                    }
+                  }}
+                  placeholder="e.g. Rony Personal / Owner QNB"
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Paid Back to Card Holder?
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['Not Required', 'No Card'],
+                      ['Unpaid', 'Unpaid (Due)'],
+                      ['Paid', 'Paid (Done)'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setCardPaymentStatus(val)}
+                      className={`py-2 px-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                        cardPaymentStatus === val
+                          ? val === 'Paid'
+                            ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                            : val === 'Unpaid'
+                            ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                            : 'bg-[#14532D] text-white border-[#14532D]'
+                          : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:border-[#16A34A]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Card Payment Note</label>
+                <input
+                  value={cardPaidNote}
+                  onChange={(e) => setCardPaidNote(e.target.value)}
+                  placeholder="e.g. Paid cash / pending transfer..."
+                  className="w-full px-3 py-2 text-sm bg-white border border-[#E5E7EB] rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">Documents (comma separated)</label>
@@ -1218,6 +1479,140 @@ export const ApplicationTrackingPage: React.FC = () => {
                       ))}
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Gov Charge & Card Holder Reimbursement Panel */}
+              <div className="p-4 border border-[#BBF7D0] bg-[#F7FAF7] rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D1FAE5]">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#14532D]">
+                    <CreditCard className="w-4 h-4 text-[#16A34A]" />
+                    <span>Gov Charge &amp; Card Holder Settlement</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num">
+                    <span>Gov: <strong>{formatQAR(liveApp.govCharge)}</strong></span>
+                    <span className="text-[#16A34A]">
+                      Profit: <strong>{formatQAR(liveApp.agreedAmount - liveApp.govCharge)}</strong>
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        liveApp.cardPaymentStatus === 'Paid'
+                          ? 'text-[#16A34A]'
+                          : liveApp.cardPaymentStatus === 'Unpaid'
+                          ? 'text-[#DC2626]'
+                          : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {liveApp.cardPaymentStatus === 'Paid'
+                        ? 'Card Paid'
+                        : liveApp.cardPaymentStatus === 'Unpaid'
+                        ? 'Card Unpaid (Due)'
+                        : 'No Card'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Gov Charge (QAR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editGovCharge}
+                      onChange={(e) => setEditGovCharge(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Registered Card</label>
+                    <select
+                      value={editCardId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setEditCardId(id);
+                        const found = db.staffCards.find((c) => c.id === id);
+                        if (found) {
+                          setEditCardHolder(
+                            `${found.cardOwner} (${found.bankName} •••• ${found.lastFourDigits})`
+                          );
+                          if (editCardStatus === 'Not Required') setEditCardStatus('Unpaid');
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
+                    >
+                      <option value="">-- Custom / No Card --</option>
+                      {db.staffCards.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.cardOwner} · {c.bankName} •••• {c.lastFourDigits}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Card Holder Name</label>
+                    <input
+                      value={editCardHolder}
+                      onChange={(e) => setEditCardHolder(e.target.value)}
+                      placeholder="Whose card was used?"
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">
+                      Card Reimbursement Status
+                    </label>
+                    <select
+                      value={editCardStatus}
+                      onChange={(e) => setEditCardStatus(e.target.value as ApplicationCardPaymentStatus)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white font-semibold"
+                    >
+                      <option value="Not Required">No Card / Not Required</option>
+                      <option value="Unpaid">Unpaid — Still Owe Card Holder</option>
+                      <option value="Paid">Paid — Card Holder Settled</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#4B5563] mb-1">Note</label>
+                    <input
+                      value={editCardNote}
+                      onChange={(e) => setEditCardNote(e.target.value)}
+                      placeholder="e.g. Paid back by cash / bank transfer"
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#E5E7EB] rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="text-[11px] text-[#6B7280]">
+                    {liveApp.cardPaidAt
+                      ? `Settled on ${formatDateTime(liveApp.cardPaidAt, lang)}`
+                      : 'Update card info or mark paid with one click.'}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {liveApp.cardPaymentStatus !== 'Paid' && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleSaveCardSettlement(liveApp, 'Paid')}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Mark Card Paid</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleSaveCardSettlement(liveApp)}
+                      className="px-3 py-1.5 text-xs font-semibold text-[#14532D] bg-white border border-[#16A34A] hover:bg-[#DCFCE7] rounded-lg"
+                    >
+                      Save Card Info
+                    </button>
+                  </div>
                 </div>
               </div>
 
