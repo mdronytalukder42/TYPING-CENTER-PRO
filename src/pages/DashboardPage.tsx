@@ -99,7 +99,7 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
       staffCashOutstanding,
       staffCardReimbursementDue,
       totalOnlinePayments,
-      totalInvoices: db.invoices.length,
+      totalInvoices: activeInvoices.length,
       pendingApplications,
     };
   }, [db, todayStr]);
@@ -181,18 +181,26 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
   }, [db.payments]);
 
   const categoryBreakdownData = useMemo(() => {
+    const activeInvoiceIds = new Set(
+      db.invoices
+        .filter((i) => i.status !== 'Refunded' && i.status !== 'Cancelled')
+        .map((i) => i.id)
+    );
     const map = new Map<string, number>();
     db.invoiceItems.forEach((item) => {
+      if (!activeInvoiceIds.has(item.invoiceId)) return;
       const cat = db.serviceCategories.find((c) => c.id === item.categoryId);
       const label = cat ? (lang === 'ar' ? cat.nameAr : cat.nameEn) : 'Other';
       map.set(label, (map.get(label) ?? 0) + item.lineTotal);
     });
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
-  }, [db.invoiceItems, db.serviceCategories, lang]);
+  }, [db.invoices, db.invoiceItems, db.serviceCategories, lang]);
 
   const pendingTransfers = db.cashTransfers.filter((tr) => tr.status === 'Pending');
   const pendingExpenses = db.expenses.filter((ex) => ex.approvalStatus === 'Pending');
-  const dueInvoices = db.invoices.filter((inv) => inv.dueAmount > 0 && inv.status !== 'Refunded');
+  const dueInvoices = db.invoices.filter(
+    (inv) => inv.dueAmount > 0 && inv.status !== 'Refunded' && inv.status !== 'Cancelled'
+  );
   const highCashAlerts = db.cashAccounts.filter(
     (ca) => ca.ownerType === 'STAFF' && ca.currentBalance > db.settings.defaultCashShortageThreshold
   );
@@ -701,9 +709,34 @@ const StaffPersonalDashboard: React.FC = () => {
       o.paymentStatus === 'Successful'
   );
 
-  const myCashSales = myCashTxs
-    .filter((tx) => tx.transactionType === 'CASH_SALES' && tx.status === 'Posted')
+  const cancelledInvoiceIds = useMemo(
+    () =>
+      new Set(
+        db.invoices
+          .filter((i) => i.status === 'Cancelled' || i.status === 'Refunded')
+          .map((i) => i.id)
+      ),
+    [db.invoices]
+  );
+
+  const myGrossCashSales = myCashTxs
+    .filter(
+      (tx) =>
+        tx.transactionType === 'CASH_SALES' &&
+        tx.status === 'Posted' &&
+        !(tx.relatedInvoiceId && cancelledInvoiceIds.has(tx.relatedInvoiceId))
+    )
     .reduce((s, tx) => s + tx.amount, 0);
+  const myInvoiceCashRefunds = myCashTxs
+    .filter(
+      (tx) =>
+        tx.transactionType === 'CASH_REFUND' &&
+        tx.status === 'Posted' &&
+        !tx.referenceNumber.startsWith('APP-DEL-') &&
+        !(tx.relatedInvoiceId && cancelledInvoiceIds.has(tx.relatedInvoiceId))
+    )
+    .reduce((s, tx) => s + tx.amount, 0);
+  const myCashSales = Math.max(0, myGrossCashSales - myInvoiceCashRefunds);
   const myTotalOnline = myOnlinePayments
     .filter((o) => o.paymentStatus === 'Successful')
     .reduce((s, o) => s + o.paymentAmount, 0);
@@ -714,9 +747,23 @@ const StaffPersonalDashboard: React.FC = () => {
     .filter((tr) => tr.fromAccountId === myCashAccount?.id && tr.status === 'Completed')
     .reduce((s, tr) => s + tr.amount, 0);
   const myPendingSettlementAmount = myPendingSettlements.reduce((s, o) => s + o.paymentAmount, 0);
-  const myDueCollection = myCashTxs
-    .filter((tx) => tx.transactionType === 'CASH_RECEIVED' && tx.status === 'Posted')
+  const myGrossDueCollection = myCashTxs
+    .filter(
+      (tx) =>
+        tx.transactionType === 'CASH_RECEIVED' &&
+        tx.status === 'Posted' &&
+        !(tx.relatedInvoiceId && cancelledInvoiceIds.has(tx.relatedInvoiceId))
+    )
     .reduce((s, tx) => s + tx.amount, 0);
+  const myAppCashRefunds = myCashTxs
+    .filter(
+      (tx) =>
+        tx.transactionType === 'CASH_REFUND' &&
+        tx.status === 'Posted' &&
+        tx.referenceNumber.startsWith('APP-DEL-')
+    )
+    .reduce((s, tx) => s + tx.amount, 0);
+  const myDueCollection = Math.max(0, myGrossDueCollection - myAppCashRefunds);
 
   return (
     <div className="space-y-6">
@@ -829,18 +876,27 @@ const StaffPersonalDashboard: React.FC = () => {
                   <th className="text-start px-4 py-2.5">Method</th>
                   <th className="text-start px-4 py-2.5">Date</th>
                   <th className="text-end px-4 py-2.5">Amount</th>
+                  <th className="text-start px-4 py-2.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E7EB]">
                 {myPayments.map((p) => {
                   const cust = db.customers.find((c) => c.id === p.customerId);
+                  const isRefunded = p.status !== 'Completed';
                   return (
-                    <tr key={p.id}>
+                    <tr key={p.id} className={isRefunded ? 'opacity-65' : undefined}>
                       <td className="px-4 py-2.5 font-mono-num text-xs font-semibold">{p.referenceNumber}</td>
                       <td className="px-4 py-2.5">{cust?.fullName ?? 'Customer'}</td>
                       <td className="px-4 py-2.5 text-xs">{p.paymentMethod}</td>
                       <td className="px-4 py-2.5 text-xs text-[#6B7280]">{formatDateTime(p.paymentDate, lang)}</td>
-                      <td className="px-4 py-2.5 text-end font-mono-num font-semibold text-[#16A34A]">{formatQAR(p.amount)}</td>
+                      <td
+                        className={`px-4 py-2.5 text-end font-mono-num font-semibold ${
+                          isRefunded ? 'text-[#DC2626] line-through' : 'text-[#16A34A]'
+                        }`}
+                      >
+                        {formatQAR(p.amount)}
+                      </td>
+                      <td className="px-4 py-2.5"><StatusLabel status={p.status} /></td>
                     </tr>
                   );
                 })}
