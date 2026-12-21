@@ -6,12 +6,23 @@ import { PosLineInput, PosPaymentSplitInput, useApp } from '../context/AppContex
 import { Invoice, PaymentMethodType } from '../types/database';
 import { formatQAR } from '../utils/formatters';
 
+const getTodayLocalDate = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 export const PosPage: React.FC = () => {
   const { db, currentUser, t, lang, createInvoice, addCustomer, importDefaultQatarServices } = useApp();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [serviceSearch, setServiceSearch] = useState('');
   const [customerId, setCustomerId] = useState('');
+  const [customCustomerName, setCustomCustomerName] = useState('');
+  const [customCustomerMobile, setCustomCustomerMobile] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState<string>(() => getTodayLocalDate());
   const [assignedStaffId, setAssignedStaffId] = useState(currentUser?.staffId ?? '');
   const [cart, setCart] = useState<PosLineInput[]>([]);
   const [paymentRows, setPaymentRows] = useState<PosPaymentSplitInput[]>([
@@ -41,11 +52,8 @@ export const PosPage: React.FC = () => {
   const [customNotes, setCustomNotes] = useState('');
   const [customSavePerm, setCustomSavePerm] = useState(false);
 
-  useEffect(() => {
-    if (!customerId && db.customers.length > 0) {
-      setCustomerId(db.customers[0].id);
-    }
-  }, [db.customers, customerId]);
+  const todayDateStr = getTodayLocalDate();
+  const isCustomDate = invoiceDate !== todayDateStr;
 
   useEffect(() => {
     if (currentUser?.staffId) {
@@ -162,7 +170,10 @@ export const PosPage: React.FC = () => {
     setSubmitting(true);
     try {
       const res = await createInvoice({
-        customerId,
+        customerId: customerId || undefined,
+        customerName: customerId ? undefined : customCustomerName.trim() || undefined,
+        customerMobile: customerId ? undefined : customCustomerMobile.trim() || undefined,
+        invoiceDate: invoiceDate || todayDateStr,
         assignedStaffId,
         items: cart,
         payments: paymentRows,
@@ -173,6 +184,10 @@ export const PosPage: React.FC = () => {
         setCart([]);
         setPaymentRows([{ method: 'Cash', amount: 0 }]);
         setNotes('');
+        if (!customerId) {
+          setCustomCustomerName('');
+          setCustomCustomerMobile('');
+        }
         setPendingCreatedInvoiceId(res.id);
       }
     } finally {
@@ -345,55 +360,141 @@ export const PosPage: React.FC = () => {
 
         {/* Right: Invoice Builder & Multi-Method Settlement */}
         <div className="xl:col-span-7 bg-white border border-[#E5E7EB] rounded-xl p-5 space-y-5">
-          {/* Customer & Assigned Staff */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-[#374151]">{t.pos.selectCustomer}</label>
-                <button
-                  type="button"
-                  onClick={() => setShowNewCustomer(true)}
-                  className="text-xs font-semibold text-[#16A34A] hover:underline inline-flex items-center gap-1"
+          {/* Customer (Optional), Assigned Staff & Invoice Date */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-[#374151]">
+                    {t.pos.selectCustomer}{' '}
+                    <span className="font-normal text-[#6B7280]">({lang === 'ar' ? 'اختياري' : 'Optional'})</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCustomer(true)}
+                    className="text-xs font-semibold text-[#16A34A] hover:underline inline-flex items-center gap-1"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{t.pos.quickAddCustomer}</span>
+                  </button>
+                </div>
+                <select
+                  value={customerId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setCustomerId(next);
+                    if (next) {
+                      setCustomCustomerName('');
+                      setCustomCustomerMobile('');
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>{t.pos.quickAddCustomer}</span>
-                </button>
+                  <option value="">
+                    {lang === 'ar'
+                      ? '-- عميل مباشر / كتابة الاسم أدناه --'
+                      : '-- Walk-in / Type Name Below (Optional) --'}
+                  </option>
+                  {db.customers
+                    .filter((c) => c.customerCode !== 'CUS-WALKIN')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.customerCode} · {c.fullName}
+                        {c.mobile ? ` (${c.mobile})` : ''}
+                      </option>
+                    ))}
+                </select>
               </div>
-              <select
-                value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white"
-              >
-                {db.customers.length === 0 ? (
-                  <option value="">{lang === 'ar' ? 'أضف عميلاً أولاً...' : 'No customers yet — click + Quick Add'}</option>
-                ) : (
-                  db.customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.customerCode} · {c.fullName} ({c.mobile})
-                    </option>
-                  ))
-                )}
-              </select>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">
+                  {t.pos.assignedStaff}
+                </label>
+                <select
+                  value={assignedStaffId}
+                  onChange={(e) => setAssignedStaffId(e.target.value)}
+                  disabled={currentUser?.role === 'STAFF'}
+                  className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white disabled:bg-[#F9FAFB]"
+                >
+                  {db.staff
+                    .filter((s) => s.status === 'Active')
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.employeeCode} · {lang === 'ar' ? s.fullNameAr : s.fullName}
+                      </option>
+                    ))}
+                </select>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">
-                {t.pos.assignedStaff}
-              </label>
-              <select
-                value={assignedStaffId}
-                onChange={(e) => setAssignedStaffId(e.target.value)}
-                disabled={currentUser?.role === 'STAFF'}
-                className="w-full px-3 py-2 text-sm border border-[#E5E7EB] rounded-lg bg-white disabled:bg-[#F9FAFB]"
-              >
-                {db.staff
-                  .filter((s) => s.status === 'Active')
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.employeeCode} · {lang === 'ar' ? s.fullNameAr : s.fullName}
-                    </option>
-                  ))}
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end p-3 bg-[#F7FAF7] border border-[#E5E7EB] rounded-xl">
+              {!customerId ? (
+                <>
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-semibold text-[#374151] mb-1">
+                      {lang === 'ar' ? 'اسم العميل (اختياري)' : 'Customer Name (Optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={customCustomerName}
+                      onChange={(e) => setCustomCustomerName(e.target.value)}
+                      placeholder={
+                        lang === 'ar'
+                          ? 'اتركه فارغاً لعميل مباشر'
+                          : 'Leave blank for Walk-in Customer'
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg bg-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-semibold text-[#374151] mb-1">
+                      {lang === 'ar' ? 'رقم الجوال (اختياري)' : 'Mobile (Optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={customCustomerMobile}
+                      onChange={(e) => setCustomCustomerMobile(e.target.value)}
+                      placeholder="+974 ..."
+                      className="w-full px-3 py-1.5 text-sm border border-[#E5E7EB] rounded-lg bg-white font-mono-num"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="sm:col-span-8 text-xs text-[#4B5563] py-1.5">
+                  {lang === 'ar' ? 'عميل محفوظ:' : 'Saved customer selected:'}{' '}
+                  <span className="font-semibold text-[#14532D]">
+                    {db.customers.find((c) => c.id === customerId)?.fullName}
+                  </span>
+                </div>
+              )}
+
+              <div className="sm:col-span-4">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-[#374151]">
+                    {lang === 'ar' ? 'تاريخ الفاتورة' : 'Invoice Date'}
+                    {!isCustomDate && (
+                      <span className="ms-1 font-normal text-[#16A34A]">
+                        ({lang === 'ar' ? 'تلقائي' : 'Auto'})
+                      </span>
+                    )}
+                  </label>
+                  {isCustomDate && (
+                    <button
+                      type="button"
+                      onClick={() => setInvoiceDate(todayDateStr)}
+                      className="text-[11px] font-semibold text-[#16A34A] hover:underline"
+                    >
+                      {lang === 'ar' ? 'اليوم' : 'Today'}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value || todayDateStr)}
+                  className="w-full px-2.5 py-1.5 text-sm border border-[#E5E7EB] rounded-lg bg-white font-mono-num"
+                />
+              </div>
             </div>
           </div>
 
@@ -667,7 +768,7 @@ export const PosPage: React.FC = () => {
           <div className="flex flex-wrap justify-end gap-2.5">
             <button
               type="button"
-              disabled={cart.length === 0 || submitting || !customerId || !assignedStaffId}
+              disabled={cart.length === 0 || submitting || !assignedStaffId}
               onClick={() => void handleSubmitInvoice(true)}
               className="px-4 py-2.5 text-xs font-semibold text-[#1F2937] bg-white border border-[#E5E7EB] hover:bg-[#F7FAF7] rounded-lg disabled:opacity-50"
             >
@@ -675,7 +776,7 @@ export const PosPage: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={cart.length === 0 || submitting || !customerId || !assignedStaffId}
+              disabled={cart.length === 0 || submitting || !assignedStaffId}
               onClick={() => void handleSubmitInvoice(false)}
               className="px-5 py-2.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg disabled:opacity-50"
             >

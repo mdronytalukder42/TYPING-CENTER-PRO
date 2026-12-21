@@ -105,7 +105,10 @@ export interface PosPaymentSplitInput {
 }
 
 export interface CreateInvoicePayload {
-  customerId: string;
+  customerId?: string;
+  customerName?: string;
+  customerMobile?: string;
+  invoiceDate?: string;
   assignedStaffId: string;
   items: PosLineInput[];
   payments: PosPaymentSplitInput[];
@@ -1348,7 +1351,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const createInvoice = async (payload: CreateInvoicePayload): Promise<ActionResult> => {
     if (!currentUser) return notify('error', 'Not authenticated.');
-    if (!payload.customerId) return notify('error', 'Select a customer.');
     if (!payload.assignedStaffId) return notify('error', 'Select assigned staff.');
     if (payload.items.length === 0) return notify('error', 'Add at least one service to the invoice.');
 
@@ -1363,7 +1365,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id: invoiceId,
       };
     } catch (err) {
-      return notify('error', errMessage(err, 'Failed to create invoice.'));
+      const msg = errMessage(err, 'Failed to create invoice.');
+      if (!payload.customerId && /customer not found/i.test(msg)) {
+        return notify(
+          'error',
+          'Run SQL migration 009_pos_optional_customer_and_date.sql in Supabase SQL Editor to enable optional / walk-in customer invoices.'
+        );
+      }
+      return notify('error', msg);
     }
   };
 
