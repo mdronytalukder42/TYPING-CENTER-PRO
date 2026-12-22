@@ -117,18 +117,27 @@ export const COMPANY_BRAND = {
   tel: '+974 40020574',
   addressEn: 'Doha - Qatar',
   addressAr: 'الدوحة - قطر',
-  logoUrl: '/assets/aistudio/image_a1ee1256.png',
-  sealUrl: '/assets/aistudio/image_a01290c7.png',
+  logoUrl: '/assets/dar_altamayuz_logo.png',
+  sealUrl: '/assets/dar_altamayuz_seal.png',
 };
 
-const isGenericName = (value: string | undefined, genericList: string[]) => {
+const isGenericOrDarEn = (value: string | undefined) => {
   const clean = (value ?? '').trim().toLowerCase();
-  return !clean || genericList.includes(clean);
+  if (!clean) return true;
+  if (clean === 'typing center pro') return true;
+  return clean.includes('dar al') && clean.includes('tamayuz');
+};
+
+const isGenericOrDarAr = (value: string | undefined) => {
+  const clean = (value ?? '').trim();
+  if (!clean) return true;
+  if (clean === 'مركز الطباعة المحترف') return true;
+  return clean.includes('دار التميز');
 };
 
 export function resolveInvoiceBrand(settings: CenterSettings) {
-  const useCustomEn = !isGenericName(settings.companyNameEn, ['typing center pro']);
-  const useCustomAr = !isGenericName(settings.companyNameAr, ['مركز الطباعة المحترف']);
+  const useCustomEn = !isGenericOrDarEn(settings.companyNameEn);
+  const useCustomAr = !isGenericOrDarAr(settings.companyNameAr);
   const cleanCr = (settings.crNumber ?? '').replace(/^(c\.?r\.?\s*:?\s*)/i, '').trim();
   const cleanPhone = (settings.phone ?? '').trim();
 
@@ -152,33 +161,22 @@ export function resolveInvoiceBrand(settings: CenterSettings) {
   };
 }
 
-function loadImageAsDataUrl(url: string, removeWhiteBg = false): Promise<string | null> {
+function loadImageAsDataUrl(url: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
         const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || img.width;
-        canvas.height = img.naturalHeight || img.height;
+        canvas.width = w;
+        canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) return resolve(null);
+        ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0);
-        if (removeWhiteBg) {
-          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const d = imgData.data;
-          for (let i = 0; i < d.length; i += 4) {
-            const r = d[i];
-            const g = d[i + 1];
-            const b = d[i + 2];
-            // Make bright white/near-white scanned paper pixels transparent
-            if (r > 215 && g > 215 && b > 215) {
-              d[i + 3] = 0;
-            }
-          }
-          ctx.putImageData(imgData, 0, 0);
-        }
-        resolve(canvas.toDataURL('image/png'));
+        resolve({ dataUrl: canvas.toDataURL('image/png'), width: w, height: h });
       } catch {
         resolve(null);
       }
@@ -188,6 +186,52 @@ function loadImageAsDataUrl(url: string, removeWhiteBg = false): Promise<string 
   });
 }
 
+async function renderArabicHeaderDataUrl(brand: ReturnType<typeof resolveInvoiceBrand>): Promise<string | null> {
+  try {
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+    const canvas = document.createElement('canvas');
+    const scale = 3;
+    const width = 320;
+    const height = 104;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.scale(scale, scale);
+    ctx.clearRect(0, 0, width, height);
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+
+    const fontStack = "'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif";
+    ctx.fillStyle = '#14532D';
+    ctx.font = `800 22px ${fontStack}`;
+    ctx.fillText(brand.nameAr, width - 2, 4);
+
+    if (brand.taglineAr) {
+      ctx.fillStyle = '#374151';
+      ctx.font = `700 13.5px ${fontStack}`;
+      ctx.fillText(brand.taglineAr, width - 2, 34);
+    }
+
+    ctx.fillStyle = '#4B5563';
+    ctx.font = `600 11.5px ${fontStack}`;
+    ctx.fillText(`س.ت : ${brand.crNumber}  |  ${brand.addressAr}`, width - 2, brand.taglineAr ? 58 : 38);
+    ctx.fillText(
+      `جوال : ${brand.mobile.replace('+974 ', '')}  |  هاتف : ${brand.tel.replace('+974 ', '')}`,
+      width - 2,
+      brand.taglineAr ? 77 : 57
+    );
+
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 export async function exportInvoicePDF(
   invoice: Invoice,
   items: InvoiceItem[],
@@ -195,9 +239,10 @@ export async function exportInvoicePDF(
   settings: CenterSettings
 ): Promise<void> {
   const brand = resolveInvoiceBrand(settings);
-  const [logoData, sealData] = await Promise.all([
-    loadImageAsDataUrl(brand.logoUrl, false),
-    loadImageAsDataUrl(brand.sealUrl, true),
+  const [logoImg, sealImg, arabicHeaderData] = await Promise.all([
+    loadImageAsDataUrl(brand.logoUrl),
+    loadImageAsDataUrl(brand.sealUrl),
+    renderArabicHeaderDataUrl(brand),
   ]);
 
   const doc = new jsPDF();
@@ -208,74 +253,105 @@ export async function exportInvoicePDF(
   doc.setFillColor(234, 179, 8);
   doc.rect(0, 6, 210, 1.8, 'F');
 
-  // Header brand block
-  if (logoData) {
-    doc.addImage(logoData, 'PNG', 93, 11, 24, 24);
+  // Center transparent logo (exact aspect ratio preserved, zero black background)
+  if (logoImg) {
+    const logoH = 23;
+    const logoW = (logoImg.width / logoImg.height) * logoH;
+    doc.addImage(logoImg.dataUrl, 'PNG', 105 - logoW / 2, 11.5, logoW, logoH);
   }
 
+  // Left English company header (bounded to 70mm maxWidth so it never touches the center logo)
   doc.setTextColor(20, 83, 45);
-  doc.setFontSize(13.5);
+  doc.setFontSize(12.5);
   doc.setFont('helvetica', 'bold');
-  doc.text(brand.nameEn.toUpperCase(), 14, 19);
+  const enLines = doc.splitTextToSize(brand.nameEn.toUpperCase(), 70);
+  doc.text(enLines, 14, 17);
+  let enY = 17 + enLines.length * 5.2;
   doc.setFontSize(8.2);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(55, 65, 81);
   if (brand.taglineEn) {
-    doc.text(brand.taglineEn, 14, 24.5);
+    const tagLines = doc.splitTextToSize(brand.taglineEn, 70);
+    doc.text(tagLines, 14, enY);
+    enY += tagLines.length * 4.4;
   }
-  doc.text(`C.R: ${brand.crNumber}  |  ${brand.addressEn}`, 14, 29.5);
-  doc.text(`Mob: ${brand.mobile}  |  Tel: ${brand.tel}`, 14, 34);
+  doc.setFontSize(7.8);
+  doc.text(`C.R: ${brand.crNumber}  |  ${brand.addressEn}`, 14, enY + 0.8);
+  doc.text(`Mob: ${brand.mobile}  |  Tel: ${brand.tel}`, 14, enY + 5);
 
-  // Right side invoice meta (jsPDF default fonts do not shape Arabic glyphs cleanly)
-  doc.setTextColor(20, 83, 45);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('SERVICE INVOICE', 196, 19, { align: 'right' });
-  doc.setFontSize(11);
-  doc.setTextColor(17, 24, 39);
-  doc.text(invoice.invoiceNumber, 196, 25, { align: 'right' });
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(75, 85, 99);
-  doc.text(`Date: ${formatDateTime(invoice.invoiceDate, 'en')}`, 196, 30, { align: 'right' });
-  doc.text(`Status: ${invoice.status.toUpperCase()}`, 196, 34.5, { align: 'right' });
+  // Right Arabic company header (rendered cleanly via browser native Arabic shaping)
+  if (arabicHeaderData) {
+    doc.addImage(arabicHeaderData, 'PNG', 124, 11, 72, 23.4);
+  } else {
+    doc.setTextColor(20, 83, 45);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text(brand.addressEn, 196, 19, { align: 'right' });
+  }
 
+  // Modern Invoice Meta Strip directly underneath bilingual header
+  doc.setFillColor(247, 250, 247);
   doc.setDrawColor(229, 231, 235);
-  doc.line(14, 39, 196, 39);
+  doc.roundedRect(14, 39, 182, 16, 2, 2, 'FD');
+
+  doc.setTextColor(20, 83, 45);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'bold');
+  doc.text('SERVICE INVOICE', 18, 45);
+  doc.setTextColor(17, 24, 39);
+  doc.setFontSize(12);
+  doc.text(invoice.invoiceNumber, 18, 51.5);
+
+  doc.setTextColor(75, 85, 99);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Date: ${formatDateTime(invoice.invoiceDate, 'en')}`, 192, 45, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  if (invoice.status === 'Paid') {
+    doc.setTextColor(21, 128, 61);
+  } else if (invoice.status === 'Partially Paid') {
+    doc.setTextColor(180, 83, 9);
+  } else if (invoice.status === 'Cancelled' || invoice.status === 'Refunded') {
+    doc.setTextColor(220, 38, 38);
+  } else {
+    doc.setTextColor(31, 41, 55);
+  }
+  doc.text(`STATUS: ${invoice.status.toUpperCase()}`, 192, 51.5, { align: 'right' });
 
   // Bill To & Details
-  doc.setFillColor(247, 250, 247);
-  doc.roundedRect(14, 43, 88, 22, 2, 2, 'F');
-  doc.roundedRect(108, 43, 88, 22, 2, 2, 'F');
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(229, 231, 235);
+  doc.roundedRect(14, 59, 88, 21, 2, 2, 'FD');
+  doc.roundedRect(108, 59, 88, 21, 2, 2, 'FD');
 
   doc.setTextColor(107, 114, 128);
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
   doc.setFont('helvetica', 'bold');
-  doc.text('BILL TO', 18, 49);
-  doc.text('INVOICE DETAILS', 112, 49);
+  doc.text('BILL TO', 18, 64.5);
+  doc.text('INVOICE DETAILS', 112, 64.5);
 
   doc.setTextColor(17, 24, 39);
-  doc.setFontSize(10);
-  doc.text(invoice.customerName || 'Walk-in Customer', 18, 54.5);
+  doc.setFontSize(9.5);
+  doc.text(invoice.customerName || 'Walk-in Customer', 18, 70);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.text(
     [invoice.customerMobile ? `Mob: ${invoice.customerMobile}` : '', invoice.customerQid ? `QID: ${invoice.customerQid}` : '']
       .filter(Boolean)
       .join('  ·  ') || 'Walk-in POS Sale',
     18,
-    60
+    75.5
   );
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(`Handled by: ${staffName}`, 112, 54.5);
+  doc.setFontSize(9.2);
+  doc.text(`Handled by: ${staffName}`, 112, 70);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(invoice.notes || 'Printing, Translation & Typing Center Services', 112, 60, { maxWidth: 80 });
+  doc.setFontSize(8.2);
+  doc.text(invoice.notes || 'Printing, Translation & Typing Center Services', 112, 75.5, { maxWidth: 80 });
 
   autoTable(doc, {
-    startY: 71,
+    startY: 85,
     head: [['#', 'Service Description', 'Qty', 'Gov Fee', 'Service Fee', 'Addl.', 'Disc.', 'Total (QAR)']],
     body: items.map((item, i) => [
       String(i + 1).padStart(2, '0'),
@@ -300,7 +376,7 @@ export async function exportInvoicePDF(
     },
   });
 
-  const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 125;
+  const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 138;
   const boxTop = finalY + 8;
 
   // Totals box on right
@@ -333,9 +409,11 @@ export async function exportInvoicePDF(
   doc.text('Balance Due:', 124, boxTop + 42);
   doc.text(formatQAR(invoice.dueAmount), 192, boxTop + 42, { align: 'right' });
 
-  // Official Blue Company Seal + PAID Stamp on left
-  if (sealData) {
-    doc.addImage(sealData, 'PNG', 16, boxTop + 2, 50, 31);
+  // Official transparent blue company seal + PAID stamp on left
+  if (sealImg) {
+    const sealW = 50;
+    const sealH = (sealImg.height / sealImg.width) * sealW;
+    doc.addImage(sealImg.dataUrl, 'PNG', 16, boxTop + 1, sealW, sealH);
   }
   if (invoice.status === 'Paid') {
     doc.setDrawColor(22, 163, 74);

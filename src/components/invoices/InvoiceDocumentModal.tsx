@@ -286,15 +286,13 @@ export const InvoiceDocumentModal: React.FC<{
                 </div>
               </div>
 
-              {/* Center Official Logo */}
+              {/* Center Official Transparent Logo */}
               <div className="sm:col-span-2 flex justify-center">
-                <div className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-[#EAB308]/80 bg-[#0B0B0B] shadow-sm shrink-0">
-                  <img
-                    src={brand.logoUrl}
-                    alt={brand.fullNameEn}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+                <img
+                  src={brand.logoUrl}
+                  alt={brand.fullNameEn}
+                  className="h-20 w-auto max-w-[96px] object-contain shrink-0"
+                />
               </div>
 
               {/* Arabic Side */}
@@ -461,7 +459,7 @@ export const InvoiceDocumentModal: React.FC<{
                       <img
                         src={brand.sealUrl}
                         alt="Dar Altamayuz Official Seal"
-                        className="w-40 h-auto object-contain select-none -rotate-3 mix-blend-multiply opacity-95"
+                        className="w-40 h-auto object-contain select-none -rotate-3 opacity-95"
                       />
                     )}
                     {showStamp && isPaid && (
@@ -559,9 +557,11 @@ export const InvoiceDocumentModal: React.FC<{
           className="thermal-80mm mx-auto w-[320px] bg-white border border-[#D1D5DB] rounded-lg p-4 text-[11px] font-mono-num space-y-2.5"
         >
           <div className="text-center border-b border-dashed border-[#9CA3AF] pb-2.5 space-y-1">
-            <div className="w-14 h-14 mx-auto rounded-xl overflow-hidden border border-[#EAB308] bg-[#0B0B0B]">
-              <img src={brand.logoUrl} alt={brand.fullNameEn} className="w-full h-full object-cover" />
-            </div>
+            <img
+              src={brand.logoUrl}
+              alt={brand.fullNameEn}
+              className="h-14 w-auto mx-auto object-contain"
+            />
             <div className="font-extrabold text-sm text-[#14532D] leading-tight">{brand.nameEn}</div>
             {brand.taglineEn && <div className="text-[9.5px] font-semibold text-[#374151]">{brand.taglineEn}</div>}
             <div className="font-bold text-xs text-[#111827]" dir="rtl">{brand.fullNameAr}</div>
@@ -607,7 +607,7 @@ export const InvoiceDocumentModal: React.FC<{
               <img
                 src={brand.sealUrl}
                 alt="Dar Altamayuz Seal"
-                className="w-28 h-auto object-contain mix-blend-multiply -rotate-2"
+                className="w-28 h-auto object-contain -rotate-2"
               />
               {isPaid && (
                 <div className="-rotate-12 border-2 border-[#16A34A] rounded px-2 py-0.5 text-center bg-[#F0FDF4]/70">
