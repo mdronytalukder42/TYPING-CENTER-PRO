@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, FileSpreadsheet, MessageCircle, Pencil, Trash2 } from 'lucide-react';
+import { CheckCircle2, Eye, FileSpreadsheet, MessageCircle, Pencil, Trash2 } from 'lucide-react';
 import {
   DeleteInvoiceModal,
   EditInvoiceModal,
@@ -12,7 +12,8 @@ import { InvoiceStatus } from '../types/database';
 import { exportToExcel, formatDateTime, formatQAR } from '../utils/formatters';
 
 export const SalesManagementPage: React.FC = () => {
-  const { db, currentUser, t, lang } = useApp();
+  const { db, currentUser, t, lang, recordInvoicePayment } = useApp();
+  const [payingId, setPayingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('all');
   const [viewId, setViewId] = useState<string | null>(null);
@@ -163,6 +164,28 @@ export const SalesManagementPage: React.FC = () => {
                     <td className="px-4 py-2.5"><StatusLabel status={inv.status} /></td>
                     <td className="px-4 py-2.5 text-end whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5 justify-end">
+                        {canModify && inv.status !== 'Draft' && inv.dueAmount > 0 && (
+                          <button
+                            type="button"
+                            disabled={payingId === inv.id}
+                            onClick={async () => {
+                              setPayingId(inv.id);
+                              try {
+                                await recordInvoicePayment(inv.id, {
+                                  method: 'Cash',
+                                  amount: inv.dueAmount,
+                                });
+                              } finally {
+                                setPayingId(null);
+                              }
+                            }}
+                            title="Mark full due amount as PAID (Cash)"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] border border-[#86EFAC] rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{payingId === inv.id ? '...' : 'Mark Paid'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setWaId(inv.id)}
@@ -213,7 +236,8 @@ export const SalesManagementPage: React.FC = () => {
 };
 
 export const InvoicesPage: React.FC = () => {
-  const { db, currentUser, t, lang, finalizeDraftInvoice } = useApp();
+  const { db, currentUser, t, lang, finalizeDraftInvoice, recordInvoicePayment } = useApp();
+  const [payingId, setPayingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -336,6 +360,28 @@ export const InvoicesPage: React.FC = () => {
                             className="px-2.5 py-1 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] rounded-lg"
                           >
                             Finalize Cash
+                          </button>
+                        )}
+                        {canModify && inv.status !== 'Draft' && inv.dueAmount > 0 && (
+                          <button
+                            type="button"
+                            disabled={payingId === inv.id}
+                            onClick={async () => {
+                              setPayingId(inv.id);
+                              try {
+                                await recordInvoicePayment(inv.id, {
+                                  method: 'Cash',
+                                  amount: inv.dueAmount,
+                                });
+                              } finally {
+                                setPayingId(null);
+                              }
+                            }}
+                            title="Mark full due amount as PAID (Cash)"
+                            className="px-2.5 py-1 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] border border-[#86EFAC] rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{payingId === inv.id ? '...' : 'Mark Paid'}</span>
                           </button>
                         )}
                         <button

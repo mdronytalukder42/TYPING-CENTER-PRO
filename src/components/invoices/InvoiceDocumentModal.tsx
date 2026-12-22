@@ -251,6 +251,26 @@ export const InvoiceDocumentModal: React.FC<{
           >
             {submitting ? '...' : 'Record Payment'}
           </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={async () => {
+              setSubmitting(true);
+              try {
+                const res = await recordInvoicePayment(invoice.id, {
+                  method: payMethod,
+                  amount: invoice.dueAmount,
+                  bankAccountId: payMethod === 'Bank Transfer' || payMethod === 'Card' ? bankId || undefined : undefined,
+                });
+                if (res.ok) setPayAmount('');
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            className="px-4 py-1.5 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] border border-[#86EFAC] rounded-lg"
+          >
+            Mark Full Paid ({formatQAR(invoice.dueAmount)})
+          </button>
         </form>
       )}
 

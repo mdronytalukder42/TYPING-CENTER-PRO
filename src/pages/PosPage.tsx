@@ -25,6 +25,7 @@ export const PosPage: React.FC = () => {
   const [invoiceDate, setInvoiceDate] = useState<string>(() => getTodayLocalDate());
   const [assignedStaffId, setAssignedStaffId] = useState(currentUser?.staffId ?? '');
   const [cart, setCart] = useState<PosLineInput[]>([]);
+  const [autoFillFull, setAutoFillFull] = useState(true);
   const [paymentRows, setPaymentRows] = useState<PosPaymentSplitInput[]>([
     { method: 'Cash', amount: 0 },
   ]);
@@ -161,8 +162,32 @@ export const PosPage: React.FC = () => {
     return { gov, svc, addl, disc, grandTotal, paidTotal, dueTotal };
   }, [cart, paymentRows]);
 
+  useEffect(() => {
+    if (!autoFillFull || paymentRows.length !== 1) return;
+    const target = Number(totals.grandTotal.toFixed(2));
+    if (paymentRows[0].amount !== target) {
+      setPaymentRows((prev) =>
+        prev.length === 1 ? [{ ...prev[0], amount: target }] : prev
+      );
+    }
+  }, [autoFillFull, totals.grandTotal, paymentRows]);
+
   const fillFullPayment = () => {
-    setPaymentRows([{ method: paymentRows[0]?.method ?? 'Cash', amount: totals.grandTotal, bankAccountId: db.bankAccounts[0]?.id }]);
+    setAutoFillFull(true);
+    setPaymentRows([
+      {
+        method: paymentRows[0]?.method ?? 'Cash',
+        amount: Number(totals.grandTotal.toFixed(2)),
+        bankAccountId: paymentRows[0]?.bankAccountId ?? db.bankAccounts[0]?.id,
+        staffCardId: paymentRows[0]?.staffCardId ?? db.staffCards[0]?.id,
+        referenceNumber: paymentRows[0]?.referenceNumber,
+      },
+    ]);
+  };
+
+  const setUnpaidDue = () => {
+    setAutoFillFull(false);
+    setPaymentRows([{ method: paymentRows[0]?.method ?? 'Cash', amount: 0 }]);
   };
 
   const handleSubmitInvoice = async (saveAsDraft: boolean) => {
@@ -182,6 +207,7 @@ export const PosPage: React.FC = () => {
       });
       if (res.ok && res.id) {
         setCart([]);
+        setAutoFillFull(true);
         setPaymentRows([{ method: 'Cash', amount: 0 }]);
         setNotes('');
         if (!customerId) {
@@ -623,19 +649,40 @@ export const PosPage: React.FC = () => {
 
           {/* Multi-Payment Split */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1F2937]">{t.pos.paymentSplit}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-[#1F2937]">{t.pos.paymentSplit}</span>
+                {totals.grandTotal > 0 && totals.dueTotal <= 0 && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#14532D]">
+                    {lang === 'ar' ? 'مدفوع تلقائياً' : 'Direct PAID'}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={fillFullPayment}
-                  className="text-xs font-semibold text-[#16A34A] hover:underline"
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+                    autoFillFull
+                      ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#14532D]'
+                      : 'bg-white border-[#E5E7EB] text-[#16A34A] hover:bg-[#F7FAF7]'
+                  }`}
                 >
-                  Fill Full ({formatQAR(totals.grandTotal)})
+                  {lang === 'ar' ? 'دفع كامل' : 'Full Paid'} ({formatQAR(totals.grandTotal)})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentRows((prev) => [...prev, { method: 'Cash', amount: 0 }])}
+                  onClick={setUnpaidDue}
+                  className="px-2.5 py-1 text-xs font-semibold bg-white border border-[#E5E7EB] text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg"
+                >
+                  {lang === 'ar' ? 'آجل / غير مدفوع' : 'Unpaid / Due'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoFillFull(false);
+                    setPaymentRows((prev) => [...prev, { method: 'Cash', amount: 0 }]);
+                  }}
                   className="px-2.5 py-1 text-xs font-semibold bg-[#F7FAF7] border border-[#E5E7EB] rounded-lg inline-flex items-center gap-1"
                 >
                   <Plus className="w-3 h-3" />
@@ -725,13 +772,13 @@ export const PosPage: React.FC = () => {
                   min={0}
                   step="0.01"
                   value={row.amount}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setAutoFillFull(false);
+                    const nextVal = Math.max(0, Number(e.target.value) || 0);
                     setPaymentRows((prev) =>
-                      prev.map((r, i) =>
-                        i === idx ? { ...r, amount: Math.max(0, Number(e.target.value) || 0) } : r
-                      )
-                    )
-                  }
+                      prev.map((r, i) => (i === idx ? { ...r, amount: nextVal } : r))
+                    );
+                  }}
                   className="sm:col-span-3 px-2.5 py-2 text-xs border border-[#E5E7EB] rounded-lg font-mono-num text-end"
                 />
 
@@ -780,7 +827,9 @@ export const PosPage: React.FC = () => {
               onClick={() => void handleSubmitInvoice(false)}
               className="px-5 py-2.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#14532D] rounded-lg disabled:opacity-50"
             >
-              {t.pos.finalizeInvoice}
+              {totals.grandTotal > 0 && totals.dueTotal <= 0
+                ? (lang === 'ar' ? 'إصدار الفاتورة (مدفوع)' : 'Post Invoice & Mark PAID')
+                : t.pos.finalizeInvoice}
             </button>
           </div>
         </div>
