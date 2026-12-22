@@ -39,12 +39,12 @@ export function createEphemeralAuthClient(): SupabaseClient | null {
 }
 
 export const DEFAULT_EMPTY_SETTINGS: CenterSettings = {
-  companyNameEn: 'TYPING CENTER PRO',
-  companyNameAr: 'مركز الطباعة المحترف',
-  crNumber: '',
-  addressEn: 'Doha, Qatar',
-  addressAr: 'الدوحة، قطر',
-  phone: '',
+  companyNameEn: 'Dar Altamayuz for Printing, Translation & Design',
+  companyNameAr: 'دار التميز للطباعة والترجمة والتصميم',
+  crNumber: '236678',
+  addressEn: 'Doha - Qatar',
+  addressAr: 'الدوحة - قطر',
+  phone: '+974 71441550',
   email: '',
   currency: 'QAR',
   invoicePrefix: 'INV-2026-',
@@ -52,8 +52,8 @@ export const DEFAULT_EMPTY_SETTINGS: CenterSettings = {
   defaultCashShortageThreshold: 5000,
   requireManagerApprovalForTransfers: true,
   requireOwnerApprovalForExpensesOver: 500,
-  thermalHeaderNote: 'Typing Center & PRO Services',
-  thermalFooterNote: 'Thank you for your business',
+  thermalHeaderNote: 'Printing, Translation, Design & PRO Services',
+  thermalFooterNote: 'Thank you for your business · شكراً لتعاملكم معنا',
 };
 
 export function createEmptyDatabaseState(): DatabaseState {

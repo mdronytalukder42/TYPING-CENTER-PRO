@@ -36,6 +36,10 @@
 
 /* Print Styles for A4 Invoice and 80mm Thermal Receipt */
 @media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -58,11 +62,15 @@
     padding: 0;
     background: #ffffff !important;
     color: #111827 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
   }
   #printable-receipt-area.thermal-80mm {
     width: 80mm !important;
     max-width: 80mm !important;
     font-size: 11px !important;
+    padding: 3mm !important;
   }
   .no-print {
     display: none !important;
