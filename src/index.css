@@ -40,6 +40,29 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  [role="dialog"],
+  [role="dialog"] > div {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    overflow: visible !important;
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -67,10 +90,11 @@
     box-shadow: none !important;
   }
   #printable-receipt-area.thermal-80mm {
-    width: 80mm !important;
-    max-width: 80mm !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
     font-size: 11px !important;
-    padding: 3mm !important;
+    padding: 2mm !important;
+    margin: 0 auto !important;
   }
   .no-print {
     display: none !important;

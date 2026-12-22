@@ -7,6 +7,7 @@ import {
   buildInvoiceWhatsAppMessage,
   buildInvoiceWhatsAppUrl,
   exportInvoicePDF,
+  exportThermalReceiptPDF,
   formatDateTime,
   formatQAR,
   resolveInvoiceBrand,
@@ -50,7 +51,32 @@ export const InvoiceDocumentModal: React.FC<{
   const stampDateStr = (payments[payments.length - 1]?.paymentDate ?? invoice.invoiceDate).slice(0, 10);
 
   const handlePrint = () => {
+    const styleId = 'dynamic-print-page-style';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent =
+      viewMode === 'thermal'
+        ? '@page { size: 80mm auto; margin: 2mm; }'
+        : '@page { size: A4 portrait; margin: 8mm; }';
+
+    const cleanup = () => {
+      document.getElementById(styleId)?.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
     window.print();
+  };
+
+  const handleDownloadPdf = () => {
+    if (viewMode === 'thermal') {
+      void exportThermalReceiptPDF(invoice, items, staff?.fullName ?? 'Staff', db.settings, showStamp);
+    } else {
+      void exportInvoicePDF(invoice, items, staff?.fullName ?? 'Staff', db.settings, showStamp);
+    }
   };
 
   const handleCollectDue = async (e: React.FormEvent) => {
@@ -139,11 +165,11 @@ export const InvoiceDocumentModal: React.FC<{
           </a>
           <button
             type="button"
-            onClick={() => void exportInvoicePDF(invoice, items, staff?.fullName ?? 'Staff', db.settings)}
+            onClick={handleDownloadPdf}
             className="px-3 py-1.5 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] rounded-lg inline-flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{t.downloadPdf}</span>
+            <span>{viewMode === 'a4' ? 'Download A4 PDF' : 'Download 80mm PDF'}</span>
           </button>
           <button
             type="button"
@@ -151,7 +177,7 @@ export const InvoiceDocumentModal: React.FC<{
             className="px-3 py-1.5 text-xs font-semibold text-white bg-[#14532D] hover:bg-[#16A34A] rounded-lg inline-flex items-center gap-1.5"
           >
             {viewMode === 'a4' ? <Printer className="w-3.5 h-3.5" /> : <Receipt className="w-3.5 h-3.5" />}
-            <span>{viewMode === 'a4' ? t.printA4 : t.printThermal}</span>
+            <span>{viewMode === 'a4' ? 'Print A4' : 'Print 80mm'}</span>
           </button>
           {canAuthorize && invoice.status !== 'Refunded' && invoice.status !== 'Cancelled' && invoice.status !== 'Draft' && (
             <button

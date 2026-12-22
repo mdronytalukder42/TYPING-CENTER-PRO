@@ -236,7 +236,8 @@ export async function exportInvoicePDF(
   invoice: Invoice,
   items: InvoiceItem[],
   staffName: string,
-  settings: CenterSettings
+  settings: CenterSettings,
+  showStamp = true
 ): Promise<void> {
   const brand = resolveInvoiceBrand(settings);
   const [logoImg, sealImg, arabicHeaderData] = await Promise.all([
@@ -410,12 +411,12 @@ export async function exportInvoicePDF(
   doc.text(formatQAR(invoice.dueAmount), 192, boxTop + 42, { align: 'right' });
 
   // Official transparent blue company seal + PAID stamp on left
-  if (sealImg) {
+  if (showStamp && sealImg) {
     const sealW = 50;
     const sealH = (sealImg.height / sealImg.width) * sealW;
     doc.addImage(sealImg.dataUrl, 'PNG', 16, boxTop + 1, sealW, sealH);
   }
-  if (invoice.status === 'Paid') {
+  if (showStamp && invoice.status === 'Paid') {
     doc.setDrawColor(22, 163, 74);
     doc.setLineWidth(1);
     doc.roundedRect(70, boxTop + 9, 34, 15, 2, 2, 'S');
@@ -425,7 +426,7 @@ export async function exportInvoicePDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.text('PAID', 87, boxTop + 19.2, { align: 'center' });
-  } else if (invoice.status === 'Partially Paid') {
+  } else if (showStamp && invoice.status === 'Partially Paid') {
     doc.setDrawColor(217, 119, 6);
     doc.setLineWidth(0.9);
     doc.roundedRect(68, boxTop + 10, 38, 12, 2, 2, 'S');
@@ -433,6 +434,14 @@ export async function exportInvoicePDF(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.text('PARTIALLY PAID', 87, boxTop + 17.5, { align: 'center' });
+  } else if (showStamp && (invoice.status === 'Refunded' || invoice.status === 'Cancelled')) {
+    doc.setDrawColor(220, 38, 38);
+    doc.setLineWidth(0.9);
+    doc.roundedRect(68, boxTop + 10, 38, 12, 2, 2, 'S');
+    doc.setTextColor(220, 38, 38);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text(invoice.status.toUpperCase(), 87, boxTop + 17.5, { align: 'center' });
   }
 
   doc.setDrawColor(209, 213, 219);
@@ -455,7 +464,244 @@ export async function exportInvoicePDF(
     { align: 'center' }
   );
 
-  doc.save(`${invoice.invoiceNumber}.pdf`);
+  doc.save(`${invoice.invoiceNumber}-A4.pdf`);
+}
+
+async function renderCenteredArabicTextDataUrl(
+  text: string,
+  color = '#111827',
+  fontSize = 18,
+  width = 300,
+  height = 30
+): Promise<string | null> {
+  try {
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+    const scale = 3;
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(scale, scale);
+    ctx.clearRect(0, 0, width, height);
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.font = `700 ${fontSize}px 'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif`;
+    ctx.fillText(text, width / 2, height / 2);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+export async function exportThermalReceiptPDF(
+  invoice: Invoice,
+  items: InvoiceItem[],
+  staffName: string,
+  settings: CenterSettings,
+  showStamp = true
+): Promise<void> {
+  const brand = resolveInvoiceBrand(settings);
+  const [logoImg, sealImg, arNameImg, paidArImg] = await Promise.all([
+    loadImageAsDataUrl(brand.logoUrl),
+    loadImageAsDataUrl(brand.sealUrl),
+    renderCenteredArabicTextDataUrl(brand.fullNameAr, '#111827', 16, 300, 28),
+    renderCenteredArabicTextDataUrl('مدفوع', '#15803D', 14, 100, 22),
+  ]);
+
+  // Pre-measure height accurately so the 80mm receipt PDF fits tightly on a single strip
+  const tempDoc = new jsPDF({ unit: 'mm', format: [80, 200] });
+  tempDoc.setFont('courier', 'bold');
+  tempDoc.setFontSize(7.5);
+  let itemsHeight = 0;
+  items.forEach((it, idx) => {
+    const wrapped = tempDoc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 68);
+    itemsHeight += wrapped.length * 3.4 + 4.2;
+  });
+  const extraMobileH = invoice.customerMobile ? 3.8 : 0;
+  const stampH = showStamp ? 22 : 0;
+  const pageH = Math.max(115, 70 + extraMobileH + itemsHeight + 30 + stampH + 10);
+
+  const doc = new jsPDF({ unit: 'mm', format: [80, pageH] });
+  const cx = 40;
+  const left = 5;
+  const right = 75;
+  let y = 6;
+
+  const drawDashedLine = () => {
+    doc.setDrawColor(156, 163, 175);
+    doc.setLineWidth(0.25);
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(left, y, right, y);
+    doc.setLineDashPattern([], 0);
+    y += 3.5;
+  };
+
+  if (logoImg) {
+    const logoH = 14;
+    const logoW = (logoImg.width / logoImg.height) * logoH;
+    doc.addImage(logoImg.dataUrl, 'PNG', cx - logoW / 2, y, logoW, logoH);
+    y += logoH + 3.5;
+  }
+
+  doc.setTextColor(20, 83, 45);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text(brand.nameEn, cx, y, { align: 'center' });
+  y += 3.8;
+
+  if (brand.taglineEn) {
+    doc.setTextColor(55, 65, 81);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.text(brand.taglineEn, cx, y, { align: 'center' });
+    y += 3;
+  }
+
+  if (arNameImg) {
+    doc.addImage(arNameImg, 'PNG', cx - 32, y - 1, 64, 6);
+    y += 6.2;
+  }
+
+  doc.setTextColor(75, 85, 99);
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(6.8);
+  doc.text(`C.R: ${brand.crNumber} · ${brand.addressEn}`, cx, y, { align: 'center' });
+  y += 3.2;
+  doc.setTextColor(31, 41, 55);
+  doc.setFont('courier', 'bold');
+  doc.text(`Mob: ${brand.mobile} · Tel: ${brand.tel}`, cx, y, { align: 'center' });
+  y += 3.5;
+
+  drawDashedLine();
+
+  doc.setFontSize(7.4);
+  const drawKV = (k: string, v: string, bold = false) => {
+    doc.setFont('courier', 'normal');
+    doc.setTextColor(55, 65, 81);
+    doc.text(k, left, y);
+    doc.setFont('courier', bold ? 'bold' : 'normal');
+    doc.setTextColor(17, 24, 39);
+    doc.text(v, right, y, { align: 'right' });
+    y += 3.8;
+  };
+
+  drawKV('Inv #:', invoice.invoiceNumber, true);
+  drawKV('Date:', invoice.invoiceDate.slice(0, 16).replace('T', ' '));
+  drawKV('Customer:', (invoice.customerName || 'Walk-in Customer').slice(0, 26));
+  if (invoice.customerMobile) {
+    drawKV('Mobile:', invoice.customerMobile);
+  }
+  drawKV('Staff:', staffName.slice(0, 26));
+
+  y += 0.5;
+  drawDashedLine();
+
+  items.forEach((it, idx) => {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.3);
+    doc.setTextColor(17, 24, 39);
+    const wrapped = doc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 69);
+    doc.text(wrapped, left, y);
+    y += wrapped.length * 3.4;
+
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.6);
+    doc.setTextColor(75, 85, 99);
+    doc.text(`Gov:${it.governmentFee} + Svc:${it.serviceCharge + it.additionalCharge}`, left, y);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(17, 24, 39);
+    doc.text(it.lineTotal.toFixed(2), right, y, { align: 'right' });
+    y += 4.2;
+  });
+
+  drawDashedLine();
+
+  doc.setFontSize(7.3);
+  doc.setFont('courier', 'normal');
+  doc.setTextColor(55, 65, 81);
+  doc.text('Gov Fees:', left, y);
+  doc.text(`${invoice.subtotalGovFee.toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 3.6;
+
+  doc.text('Service Fee:', left, y);
+  doc.text(`${(invoice.subtotalServiceCharge + invoice.subtotalAdditionalCharge).toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 3.6;
+
+  doc.text('Discount:', left, y);
+  doc.text(`-${invoice.totalDiscount.toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 4.2;
+
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(8.4);
+  doc.setTextColor(20, 83, 45);
+  doc.text('TOTAL:', left, y);
+  doc.text(`${invoice.totalAmount.toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 4;
+
+  doc.setFontSize(7.5);
+  doc.setTextColor(21, 128, 61);
+  doc.text('PAID:', left, y);
+  doc.text(`${invoice.paidAmount.toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 3.6;
+
+  doc.setTextColor(220, 38, 38);
+  doc.text('DUE:', left, y);
+  doc.text(`${invoice.dueAmount.toFixed(2)} QAR`, right, y, { align: 'right' });
+  y += 3.5;
+
+  drawDashedLine();
+
+  if (showStamp) {
+    const stampCenterY = y + 9;
+    const isPaid = invoice.status === 'Paid';
+    const sealW = 28;
+    const sealH = sealImg ? (sealImg.height / sealImg.width) * sealW : 17;
+    if (sealImg) {
+      const sealX = isPaid || invoice.status !== 'Draft' ? 14 : cx - sealW / 2;
+      doc.addImage(sealImg.dataUrl, 'PNG', sealX, stampCenterY - sealH / 2, sealW, sealH);
+    }
+    if (isPaid) {
+      doc.setDrawColor(22, 163, 74);
+      doc.setLineWidth(0.65);
+      doc.roundedRect(46, stampCenterY - 5.5, 21, 11, 1.2, 1.2, 'S');
+      doc.setTextColor(21, 128, 61);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text('PAID', 56.5, stampCenterY - 0.5, { align: 'center' });
+      if (paidArImg) {
+        doc.addImage(paidArImg, 'PNG', 49.5, stampCenterY + 0.5, 14, 3.1);
+      }
+    } else if (invoice.status === 'Partially Paid') {
+      doc.setDrawColor(217, 119, 6);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(45, stampCenterY - 4.5, 23, 9, 1.2, 1.2, 'S');
+      doc.setTextColor(180, 83, 9);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.text('PARTIAL PAID', 56.5, stampCenterY + 1, { align: 'center' });
+    } else if (invoice.status === 'Refunded' || invoice.status === 'Cancelled') {
+      doc.setDrawColor(220, 38, 38);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(45, stampCenterY - 4.5, 23, 9, 1.2, 1.2, 'S');
+      doc.setTextColor(220, 38, 38);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.text(invoice.status.toUpperCase(), 56.5, stampCenterY + 1, { align: 'center' });
+    }
+    y += 20;
+  }
+
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(75, 85, 99);
+  doc.text('Thank you for your business', cx, y + 2, { align: 'center' });
+
+  doc.save(`${invoice.invoiceNumber}-80mm.pdf`);
 }
 
 export function normalizeWhatsAppPhone(raw: string): string {
