@@ -67,14 +67,34 @@ export const StaffCashPage: React.FC = () => {
       };
     }
     const txs = db.cashTransactions.filter((tx) => tx.cashAccountId === activeAccount.id);
+    const cancelledInvoiceIds = new Set(
+      db.invoices.filter((i) => i.status === 'Cancelled').map((i) => i.id)
+    );
+    const isDeletedInvoiceTx = (tx: (typeof txs)[number]) =>
+      Boolean(tx.relatedInvoiceId && cancelledInvoiceIds.has(tx.relatedInvoiceId));
+    const isAppDeletionRefund = (tx: (typeof txs)[number]) =>
+      tx.transactionType === 'CASH_REFUND' && tx.referenceNumber.startsWith('APP-DEL-');
+    const isInvoiceDeletionRefund = (tx: (typeof txs)[number]) =>
+      tx.transactionType === 'CASH_REFUND' &&
+      (isDeletedInvoiceTx(tx) || tx.referenceNumber.startsWith('DEL-'));
+
+    // Top summary cards exclude deleted-invoice entries & deletion reversals;
+    // bottom ledger table keeps every historical row intact for auditability.
+    const activeTxs = txs.filter(
+      (tx) => !isDeletedInvoiceTx(tx) && !isInvoiceDeletionRefund(tx) && !isAppDeletionRefund(tx)
+    );
+    const appDeletionRefunds = txs
+      .filter(isAppDeletionRefund)
+      .reduce((s, tx) => s + tx.amount, 0);
+
     const sumType = (type: string, dir?: 'IN' | 'OUT') =>
-      txs
+      activeTxs
         .filter((tx) => tx.transactionType === type && (!dir || tx.direction === dir))
         .reduce((s, tx) => s + tx.amount, 0);
 
     return {
       opening: activeAccount.openingBalance,
-      cashReceived: sumType('CASH_RECEIVED'),
+      cashReceived: Math.max(0, sumType('CASH_RECEIVED') - appDeletionRefunds),
       cashSales: sumType('CASH_SALES'),
       cashIn: sumType('CASH_TRANSFER_IN') + sumType('CORRECTION_REVERSAL', 'IN'),
       cashExpenses: sumType('CASH_EXPENSE'),
@@ -83,7 +103,7 @@ export const StaffCashPage: React.FC = () => {
       cashRefunds: sumType('CASH_REFUND'),
       closing: activeAccount.currentBalance,
     };
-  }, [db.cashTransactions, activeAccount]);
+  }, [db.cashTransactions, db.invoices, activeAccount]);
 
   const handleRecordEntry = async (e: React.FormEvent) => {
     e.preventDefault();
