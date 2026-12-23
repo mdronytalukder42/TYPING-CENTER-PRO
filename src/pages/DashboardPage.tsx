@@ -28,7 +28,7 @@ export const DashboardPage: React.FC = () => {
   if (!currentUser) return null;
 
   if (currentUser.role === 'STAFF') {
-    return <StaffPersonalDashboard />;
+    return <StaffPersonalDashboard onNavigate={navigate} />;
   }
 
   return <OwnerBusinessDashboard onNavigate={navigate} />;
@@ -65,8 +65,20 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
       .filter((inc) => inc.status === 'Posted' && !inc.relatedInvoiceId)
       .reduce((s, inc) => s + inc.amount, 0);
 
-    // Rule M: Profit is earned service revenue + extra income - approved operating expenses (NOT total sales!)
-    const estimatedNetProfit = totalServiceRevenue + extraIncomes - totalApprovedExpenses;
+    const activeApplications = db.applications.filter(
+      (a) => a.status !== 'Cancelled' && a.status !== 'Rejected'
+    );
+    const standaloneApps = activeApplications.filter((a) => !a.relatedInvoiceId);
+    const visaProfit = standaloneApps.reduce(
+      (s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)),
+      0
+    );
+    const visaProfitPaid = standaloneApps
+      .filter((a) => a.paymentStatus === 'Paid')
+      .reduce((s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)), 0);
+
+    // Rule M: Profit is earned service revenue + extra income + standalone Visa/application profit - approved operating expenses
+    const estimatedNetProfit = totalServiceRevenue + extraIncomes + visaProfit - totalApprovedExpenses;
 
     const totalCashInHand = db.cashAccounts.reduce((s, c) => s + c.currentBalance, 0);
     const staffCashOutstanding = db.cashAccounts
@@ -83,7 +95,7 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
       .filter((o) => o.paymentStatus === 'Successful')
       .reduce((s, o) => s + o.paymentAmount, 0);
 
-    const pendingApplications = db.applications.filter((a) =>
+    const pendingApplications = activeApplications.filter((a) =>
       ['New Request', 'Processing', 'Submitted'].includes(a.status)
     ).length;
 
@@ -93,6 +105,9 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
       govFeesCollected,
       todayExpenses,
       estimatedNetProfit,
+      visaProfit,
+      visaProfitPaid,
+      visaAppCount: standaloneApps.length,
       totalCashInHand,
       totalBankBalance,
       customerDue,
@@ -235,7 +250,22 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
           label={t.kpi.estimatedNetProfit}
           value={formatQAR(metrics.estimatedNetProfit)}
           tone={metrics.estimatedNetProfit >= 0 ? 'green' : 'danger'}
-          subtext={lang === 'ar' ? 'الإيراد المكتسب − المصروفات' : 'Service Revenue − Expenses'}
+          subtext={
+            lang === 'ar'
+              ? 'الإيراد + أرباح التأشيرات − المصروفات'
+              : 'Service Rev + Visa Profit − Expenses'
+          }
+        />
+        <StatCard
+          label={t.kpi.visaProfit}
+          value={formatQAR(metrics.visaProfit)}
+          tone={metrics.visaProfit >= 0 ? 'green' : 'danger'}
+          subtext={
+            lang === 'ar'
+              ? `مدفوع: ${formatQAR(metrics.visaProfitPaid)} · ${metrics.visaAppCount} معاملات`
+              : `Paid: ${formatQAR(metrics.visaProfitPaid)} · ${metrics.visaAppCount} apps`
+          }
+          onClick={() => onNavigate('/applications')}
         />
         <StatCard label={t.kpi.totalCashInHand} value={formatQAR(metrics.totalCashInHand)} onClick={() => onNavigate('/staff-cash')} />
         <StatCard label={t.kpi.totalBankBalance} value={formatQAR(metrics.totalBankBalance)} onClick={() => onNavigate('/banks')} />
@@ -665,7 +695,7 @@ const OwnerBusinessDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({
   );
 };
 
-const StaffPersonalDashboard: React.FC = () => {
+const StaffPersonalDashboard: React.FC<{ onNavigate: (p: string) => void }> = ({ onNavigate }) => {
   const { db, currentUser, t, lang } = useApp();
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'month'>('all');
   const [activeTab, setActiveTab] = useState<
@@ -764,6 +794,21 @@ const StaffPersonalDashboard: React.FC = () => {
     )
     .reduce((s, tx) => s + tx.amount, 0);
   const myDueCollection = Math.max(0, myGrossDueCollection - myAppCashRefunds);
+  const myVisaApps = db.applications.filter(
+    (a) =>
+      a.assignedStaffId === staffId &&
+      a.status !== 'Cancelled' &&
+      a.status !== 'Rejected' &&
+      !a.relatedInvoiceId &&
+      matchDate(a.submissionDate)
+  );
+  const myVisaProfit = myVisaApps.reduce(
+    (s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)),
+    0
+  );
+  const myVisaProfitPaid = myVisaApps
+    .filter((a) => a.paymentStatus === 'Paid')
+    .reduce((s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)), 0);
 
   return (
     <div className="space-y-6">
@@ -796,9 +841,20 @@ const StaffPersonalDashboard: React.FC = () => {
         }
       />
 
-      {/* 8 Personal KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+      {/* 9 Personal KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
         <StatCard label={t.staffKpi.myCashInHand} value={formatQAR(myCashAccount?.currentBalance ?? 0)} tone="green" />
+        <StatCard
+          label={t.staffKpi.myVisaProfit}
+          value={formatQAR(myVisaProfit)}
+          tone={myVisaProfit >= 0 ? 'green' : 'danger'}
+          subtext={
+            lang === 'ar'
+              ? `مدفوع: ${formatQAR(myVisaProfitPaid)} · ${myVisaApps.length} معاملات`
+              : `Paid: ${formatQAR(myVisaProfitPaid)} · ${myVisaApps.length} apps`
+          }
+          onClick={() => onNavigate('/applications')}
+        />
         <StatCard label={t.staffKpi.myTotalCashSales} value={formatQAR(myCashSales)} />
         <StatCard label={t.staffKpi.myOnlinePayments} value={formatQAR(myTotalOnline)} />
         <StatCard label={t.staffKpi.myCardUsage} value={`${myCards.length} Cards · ${formatQAR(myTotalOnline)}`} />

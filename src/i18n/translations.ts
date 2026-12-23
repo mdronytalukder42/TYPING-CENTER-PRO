@@ -81,6 +81,7 @@ export const translations = {
       govFeesCollected: 'Government Fees Collected',
       todayExpenses: "Today's Expenses",
       estimatedNetProfit: 'Estimated Net Profit',
+      visaProfit: 'Visa Profit',
       totalCashInHand: 'Total Cash in Hand',
       totalBankBalance: 'Total Bank Balance',
       customerDue: 'Customer Due',
@@ -92,6 +93,7 @@ export const translations = {
     },
     staffKpi: {
       myCashInHand: 'My Cash in Hand',
+      myVisaProfit: 'Visa Profit',
       myTotalCashSales: 'My Total Cash Sales',
       myOnlinePayments: 'My Online Payments',
       myCardUsage: 'My Card Usage',
@@ -246,6 +248,7 @@ export const translations = {
       govFeesCollected: 'الرسوم الحكومية المحصلة',
       todayExpenses: 'مصروفات اليوم',
       estimatedNetProfit: 'صافي الربح التقديري',
+      visaProfit: 'أرباح التأشيرات',
       totalCashInHand: 'إجمالي النقد باليد',
       totalBankBalance: 'إجمالي رصيد البنوك',
       customerDue: 'ذمم العملاء المستحقة',
@@ -257,6 +260,7 @@ export const translations = {
     },
     staffKpi: {
       myCashInHand: 'رصيدي النقدي باليد',
+      myVisaProfit: 'أرباح التأشيرات',
       myTotalCashSales: 'إجمالي مبيعاتي النقدية',
       myOnlinePayments: 'مدفوعاتي الإلكترونية',
       myCardUsage: 'استخدام بطاقاتي',

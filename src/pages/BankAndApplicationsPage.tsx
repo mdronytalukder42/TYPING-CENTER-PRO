@@ -585,6 +585,17 @@ export const ApplicationTrackingPage: React.FC = () => {
         }
       }
     }
+    const activeApps = visibleApps.filter(
+      (a) => a.status !== 'Cancelled' && a.status !== 'Rejected'
+    );
+    const totalGovCharge = activeApps.reduce((s, a) => s + (a.govCharge ?? 0), 0);
+    const visaProfitTotal = activeApps.reduce(
+      (s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)),
+      0
+    );
+    const visaProfitPaid = activeApps
+      .filter((a) => a.paymentStatus === 'Paid')
+      .reduce((s, a) => s + (a.agreedAmount - (a.govCharge ?? 0)), 0);
     const totalCardUnpaid = visibleApps
       .filter((a) => a.cardPaymentStatus === 'Unpaid')
       .reduce((s, a) => s + a.govCharge, 0);
@@ -596,6 +607,9 @@ export const ApplicationTrackingPage: React.FC = () => {
       totalAgreed,
       totalPaid,
       totalDue,
+      totalGovCharge,
+      visaProfitTotal,
+      visaProfitPaid,
       ownerReceivedTotal,
       staffCashTotal,
       totalCardUnpaid,
@@ -1042,7 +1056,7 @@ export const ApplicationTrackingPage: React.FC = () => {
       />
 
       {/* Financial & Status Overview */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard
           label="Total Applications"
           value={String(summary.total)}
@@ -1064,6 +1078,12 @@ export const ApplicationTrackingPage: React.FC = () => {
           value={String(summary.confirmedOrDone)}
           tone="green"
           onClick={() => setStatusFilter('Confirmed')}
+        />
+        <StatCard
+          label="Visa Profit"
+          value={formatQAR(summary.visaProfitTotal)}
+          tone={summary.visaProfitTotal >= 0 ? 'green' : 'danger'}
+          subtext={`Paid: ${formatQAR(summary.visaProfitPaid)} · Gov: ${formatQAR(summary.totalGovCharge)}`}
         />
         <StatCard
           label="Owner / Fawran Recv."
@@ -1209,7 +1229,7 @@ export const ApplicationTrackingPage: React.FC = () => {
                         Gov: {formatQAR(app.govCharge)}
                       </div>
                       <div className="text-[11px] text-[#16A34A] font-mono-num">
-                        Profit: {formatQAR(netProfit)}
+                        Visa Profit: {formatQAR(netProfit)}
                       </div>
                       {app.cardHolderName ? (
                         <div className="text-[11px] text-[#4B5563] mt-0.5 truncate max-w-[180px]" title={app.cardHolderName}>
