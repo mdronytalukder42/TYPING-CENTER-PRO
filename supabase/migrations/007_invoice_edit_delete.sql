@@ -59,7 +59,7 @@ BEGIN
     RAISE EXCEPTION 'At least one invoice service item is required.';
   END IF;
 
-  SELECT id INTO v_fallback_cat_id FROM public.service_categories ORDER BY sort_order, created_at LIMIT 1;
+  SELECT id INTO v_fallback_cat_id FROM public.service_categories ORDER BY sort_order, id LIMIT 1;
   IF v_fallback_cat_id IS NULL THEN
     RAISE EXCEPTION 'No service category found.';
   END IF;

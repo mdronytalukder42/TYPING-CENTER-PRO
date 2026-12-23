@@ -192,7 +192,7 @@ BEGIN
         END IF;
       ELSIF v_method = 'Cash to Owner' THEN
         -- Cash handed directly to Owner safe (never staff's cash hand)
-        SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY created_at LIMIT 1 FOR UPDATE;
+        SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY id LIMIT 1 FOR UPDATE;
         IF FOUND THEN
           v_next_bal := ROUND(v_cash_acc.current_balance + v_paid, 2);
           UPDATE public.cash_accounts SET current_balance = v_next_bal, updated_at = NOW() WHERE id = v_cash_acc.id;
@@ -330,7 +330,7 @@ BEGIN
         );
       END IF;
     ELSIF p_method = 'Cash to Owner' THEN
-      SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY created_at LIMIT 1 FOR UPDATE;
+      SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY id LIMIT 1 FOR UPDATE;
       IF FOUND THEN
         v_next_bal := ROUND(v_cash_acc.current_balance + p_amount, 2);
         UPDATE public.cash_accounts SET current_balance = v_next_bal, updated_at = NOW() WHERE id = v_cash_acc.id;

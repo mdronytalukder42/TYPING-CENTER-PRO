@@ -177,7 +177,7 @@ BEGIN
     IF v_pay.method = 'Cash' THEN
       SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE staff_id = COALESCE(v_user_staff_id, v_app.assigned_staff_id) FOR UPDATE;
       IF NOT FOUND THEN
-        SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY created_at LIMIT 1 FOR UPDATE;
+        SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY id LIMIT 1 FOR UPDATE;
       END IF;
       IF FOUND THEN
         v_next_bal := ROUND(v_cash_acc.current_balance - v_pay.amount, 2);
@@ -194,7 +194,7 @@ BEGIN
         );
       END IF;
     ELSIF v_pay.method = 'Cash to Owner' THEN
-      SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY created_at LIMIT 1 FOR UPDATE;
+      SELECT * INTO v_cash_acc FROM public.cash_accounts WHERE owner_type = 'OWNER_MAIN' ORDER BY id LIMIT 1 FOR UPDATE;
       IF FOUND THEN
         v_next_bal := ROUND(v_cash_acc.current_balance - v_pay.amount, 2);
         UPDATE public.cash_accounts SET current_balance = v_next_bal, updated_at = NOW() WHERE id = v_cash_acc.id;
