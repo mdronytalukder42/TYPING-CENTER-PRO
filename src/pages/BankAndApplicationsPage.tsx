@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, CheckCircle2, CheckSquare, CreditCard, FileSpreadsheet, Pencil, Plus, Square, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CheckCircle2, CheckSquare, CreditCard, FileSpreadsheet, FileText, Pencil, Plus, Square, Trash2, Wallet } from 'lucide-react';
 import { EmptyState, Modal, PageHeader, SearchInput, StatCard, StatusLabel } from '../components/ui/Primitives';
+import { InvoiceDocumentModal, InvoicePaymentRow } from '../components/invoices/InvoiceDocumentModal';
 import { useApp } from '../context/AppContext';
 import {
   ApplicationCardPaymentStatus,
@@ -9,6 +10,9 @@ import {
   ApplicationStatus,
   BankTransactionType,
   CustomerApplication,
+  Invoice,
+  InvoiceItem,
+  InvoiceStatus,
   QatarBankName,
 } from '../types/database';
 import { exportToExcel, formatDateOnly, formatDateTime, formatQAR } from '../utils/formatters';
@@ -369,6 +373,7 @@ export const ApplicationTrackingPage: React.FC = () => {
   const [selectedApp, setSelectedApp] = useState<CustomerApplication | null>(null);
   const [editingApp, setEditingApp] = useState<CustomerApplication | null>(null);
   const [deletingApp, setDeletingApp] = useState<CustomerApplication | null>(null);
+  const [invoiceApp, setInvoiceApp] = useState<CustomerApplication | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -1294,6 +1299,15 @@ export const ApplicationTrackingPage: React.FC = () => {
                         )}
                         <button
                           type="button"
+                          onClick={() => setInvoiceApp(app)}
+                          title="View / Download Invoice"
+                          className="px-2.5 py-1.5 text-xs font-semibold text-[#14532D] bg-[#F7FAF7] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-lg inline-flex items-center gap-1"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Invoice</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openManageModal(app)}
                           className="px-2.5 py-1.5 text-xs font-semibold text-[#14532D] bg-[#DCFCE7] hover:bg-[#BBF7D0] rounded-lg"
                         >
@@ -1963,12 +1977,20 @@ export const ApplicationTrackingPage: React.FC = () => {
                     <Wallet className="w-4 h-4 text-[#16A34A]" />
                     <span>Fee &amp; Payment Collection (Who Paid)</span>
                   </div>
-                  <div className="flex flex-wrap gap-4 text-xs font-mono-num">
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num">
                     <span>Agreed: <strong>{formatQAR(liveApp.agreedAmount)}</strong></span>
                     <span className="text-[#16A34A]">Paid: <strong>{formatQAR(liveApp.paidAmount)}</strong></span>
                     <span className={liveApp.dueAmount > 0 ? 'text-[#DC2626]' : 'text-[#6B7280]'}>
                       Due: <strong>{formatQAR(liveApp.dueAmount)}</strong>
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setInvoiceApp(liveApp)}
+                      className="px-2.5 py-1 text-xs font-sans font-semibold text-white bg-[#14532D] hover:bg-[#16A34A] rounded-lg inline-flex items-center gap-1"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Invoice / PDF</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2687,6 +2709,110 @@ export const ApplicationTrackingPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Application Invoice Preview / Download / Print / WhatsApp Modal */}
+      {(() => {
+        const liveInvApp = invoiceApp
+          ? db.applications.find((a) => a.id === invoiceApp.id) ?? invoiceApp
+          : null;
+        if (!liveInvApp) return null;
+
+        const linkedInvoice = liveInvApp.relatedInvoiceId
+          ? db.invoices.find((i) => i.id === liveInvApp.relatedInvoiceId)
+          : undefined;
+        if (linkedInvoice) {
+          return (
+            <InvoiceDocumentModal
+              invoice={linkedInvoice}
+              onClose={() => setInvoiceApp(null)}
+            />
+          );
+        }
+
+        const agreed = Math.max(0, liveInvApp.agreedAmount);
+        const gov = Math.max(0, liveInvApp.govCharge ?? 0);
+        const svcFee = Math.max(0, agreed - gov);
+        const status: InvoiceStatus =
+          liveInvApp.status === 'Cancelled'
+            ? 'Cancelled'
+            : liveInvApp.paymentStatus === 'Paid' && agreed > 0
+            ? 'Paid'
+            : liveInvApp.paymentStatus === 'Partially Paid'
+            ? 'Partially Paid'
+            : 'Finalized';
+        const latestDate =
+          liveInvApp.paymentLogs[0]?.paidAt ?? `${liveInvApp.submissionDate}T12:00:00.000Z`;
+        const desc = liveInvApp.referenceNumber
+          ? `${liveInvApp.serviceName} — Ref: ${liveInvApp.referenceNumber}`
+          : liveInvApp.serviceName;
+
+        const syntheticInvoice: Invoice = {
+          id: `app-inv-${liveInvApp.id}`,
+          invoiceNumber: liveInvApp.applicationNumber,
+          invoiceDate: latestDate,
+          customerId: liveInvApp.customerId,
+          customerName: liveInvApp.customerName,
+          customerMobile: liveInvApp.applicantPhone ?? '',
+          assignedStaffId: liveInvApp.assignedStaffId,
+          subtotalGovFee: gov,
+          subtotalServiceCharge: svcFee,
+          subtotalAdditionalCharge: 0,
+          totalDiscount: 0,
+          totalAmount: agreed,
+          paidAmount: liveInvApp.paidAmount,
+          dueAmount: liveInvApp.dueAmount,
+          status,
+          notes: [
+            liveInvApp.categoryLabel,
+            liveInvApp.referenceNumber ? `Portal Ref: ${liveInvApp.referenceNumber}` : '',
+            liveInvApp.notes,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          createdBy: liveInvApp.assignedStaffId,
+          updatedAt: latestDate,
+        };
+
+        const syntheticItems: InvoiceItem[] = [
+          {
+            id: `app-item-${liveInvApp.id}`,
+            invoiceId: syntheticInvoice.id,
+            serviceId: liveInvApp.serviceId ?? null,
+            categoryId: '',
+            serviceNameEn: desc,
+            serviceNameAr: liveInvApp.serviceName,
+            isCustomService: true,
+            quantity: 1,
+            governmentFee: gov,
+            serviceCharge: svcFee,
+            additionalCharge: 0,
+            discount: 0,
+            lineTotal: agreed,
+            commissionAmount: 0,
+          },
+        ];
+
+        const syntheticPayments: InvoicePaymentRow[] = liveInvApp.paymentLogs.map((log, idx) => ({
+          id: log.id,
+          referenceNumber: `PAY-${String(idx + 1).padStart(2, '0')}`,
+          paymentMethod: `${formatPaymentDestination(log.method)}${
+            log.receivedByName ? ` (${log.receivedByName})` : ''
+          }`,
+          amount: log.amount,
+          status: 'Completed',
+          paymentDate: log.paidAt,
+        }));
+
+        return (
+          <InvoiceDocumentModal
+            invoice={syntheticInvoice}
+            customItems={syntheticItems}
+            customPayments={syntheticPayments}
+            readOnly
+            onClose={() => setInvoiceApp(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

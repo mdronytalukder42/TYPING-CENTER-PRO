@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, MessageCircle, Printer, Receipt, RotateCcw, Stamp } from 'lucide-react';
 import { Modal, StatusLabel } from '../ui/Primitives';
 import { useApp } from '../../context/AppContext';
-import { Invoice, PaymentMethodType } from '../../types/database';
+import { Invoice, InvoiceItem, PaymentMethodType } from '../../types/database';
 import {
   buildInvoiceWhatsAppMessage,
   buildInvoiceWhatsAppUrl,
@@ -13,10 +13,22 @@ import {
   resolveInvoiceBrand,
 } from '../../utils/formatters';
 
+export interface InvoicePaymentRow {
+  id: string;
+  referenceNumber: string;
+  paymentMethod: string;
+  amount: number;
+  status: 'Completed' | 'Reversed' | 'Refunded';
+  paymentDate: string;
+}
+
 export const InvoiceDocumentModal: React.FC<{
   invoice: Invoice | null;
   onClose: () => void;
-}> = ({ invoice, onClose }) => {
+  customItems?: InvoiceItem[];
+  customPayments?: InvoicePaymentRow[];
+  readOnly?: boolean;
+}> = ({ invoice, onClose, customItems, customPayments, readOnly = false }) => {
   const { db, currentUser, t, lang, recordInvoicePayment, refundInvoice } = useApp();
   const [viewMode, setViewMode] = useState<'a4' | 'thermal'>('a4');
   const [showStamp, setShowStamp] = useState(true);
@@ -36,8 +48,9 @@ export const InvoiceDocumentModal: React.FC<{
   if (!invoice) return null;
 
   const brand = resolveInvoiceBrand(db.settings);
-  const items = db.invoiceItems.filter((it) => it.invoiceId === invoice.id);
-  const payments = db.payments.filter((p) => p.invoiceId === invoice.id);
+  const items = customItems ?? db.invoiceItems.filter((it) => it.invoiceId === invoice.id);
+  const payments: InvoicePaymentRow[] =
+    customPayments ?? db.payments.filter((p) => p.invoiceId === invoice.id);
   const staff = db.staff.find((s) => s.id === invoice.assignedStaffId);
   const staffName = staff ? (lang === 'ar' ? staff.fullNameAr : staff.fullName) : 'Staff';
   const canAuthorize =
@@ -179,7 +192,7 @@ export const InvoiceDocumentModal: React.FC<{
             {viewMode === 'a4' ? <Printer className="w-3.5 h-3.5" /> : <Receipt className="w-3.5 h-3.5" />}
             <span>{viewMode === 'a4' ? 'Print A4' : 'Print 80mm'}</span>
           </button>
-          {canAuthorize && invoice.status !== 'Refunded' && invoice.status !== 'Cancelled' && invoice.status !== 'Draft' && (
+          {!readOnly && canAuthorize && invoice.status !== 'Refunded' && invoice.status !== 'Cancelled' && invoice.status !== 'Draft' && (
             <button
               type="button"
               onClick={() => setShowRefundBox((prev) => !prev)}
@@ -193,7 +206,7 @@ export const InvoiceDocumentModal: React.FC<{
       </div>
 
       {/* Refund Box */}
-      {showRefundBox && (
+      {!readOnly && showRefundBox && (
         <div className="mb-4 p-4 bg-[#FEF2F2] border border-[#FECACA] rounded-xl space-y-2.5 no-print">
           <p className="text-xs font-semibold text-[#DC2626]">
             Authorized Refund Reversal (creates reversal ledger entries for all posted payments)
@@ -219,7 +232,7 @@ export const InvoiceDocumentModal: React.FC<{
       )}
 
       {/* Due Payment Collection Box */}
-      {invoice.dueAmount > 0 && invoice.status !== 'Refunded' && invoice.status !== 'Cancelled' && invoice.status !== 'Draft' && (
+      {!readOnly && invoice.dueAmount > 0 && invoice.status !== 'Refunded' && invoice.status !== 'Cancelled' && invoice.status !== 'Draft' && (
         <form
           onSubmit={(e) => void handleCollectDue(e)}
           className="mb-4 p-4 bg-[#F7FAF7] border border-[#BBF7D0] rounded-xl flex flex-wrap items-end gap-3 no-print"
