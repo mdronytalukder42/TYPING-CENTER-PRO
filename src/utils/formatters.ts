@@ -232,6 +232,97 @@ async function renderArabicHeaderDataUrl(brand: ReturnType<typeof resolveInvoice
   }
 }
 
+const hasUnicodeText = (text: string) => /[^\x00-\xFF]/.test(text);
+const hasArabicText = (text: string) =>
+  /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
+
+interface RenderedTextImage {
+  dataUrl: string;
+  widthMm: number;
+  heightMm: number;
+}
+
+async function renderUnicodeTextDataUrl(
+  text: string,
+  opts: {
+    maxWidthMm: number;
+    fontSizePt: number;
+    fontWeight?: number | string;
+    color?: string;
+    align?: 'left' | 'right' | 'center';
+    lineHeight?: number;
+  }
+): Promise<RenderedTextImage | null> {
+  try {
+    const clean = text.trim();
+    if (!clean) return null;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+    const pxPerMm = 12;
+    const isArabic = hasArabicText(clean);
+    const fontPx = opts.fontSizePt * (isArabic ? 0.4 : 0.36) * pxPerMm;
+    const maxWidthPx = Math.max(24, Math.floor(opts.maxWidthMm * pxPerMm));
+    const lineHeightPx = Math.ceil(fontPx * (opts.lineHeight ?? 1.5));
+    const fontFamily = `'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif`;
+    const fontSpec = `${opts.fontWeight ?? 600} ${fontPx.toFixed(1)}px ${fontFamily}`;
+
+    const measureCanvas = document.createElement('canvas');
+    const measureCtx = measureCanvas.getContext('2d');
+    if (!measureCtx) return null;
+    measureCtx.font = fontSpec;
+    measureCtx.direction = isArabic ? 'rtl' : 'ltr';
+
+    const paragraphs = clean.split(/\r?\n/);
+    const lines: string[] = [];
+    for (const para of paragraphs) {
+      const words = para.split(/\s+/).filter(Boolean);
+      if (words.length === 0) continue;
+      let current = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const candidate = `${current} ${words[i]}`;
+        if (measureCtx.measureText(candidate).width <= maxWidthPx - 6) {
+          current = candidate;
+        } else {
+          lines.push(current);
+          current = words[i];
+        }
+      }
+      lines.push(current);
+    }
+    if (lines.length === 0) return null;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = maxWidthPx;
+    canvas.height = Math.max(lineHeightPx + 4, lines.length * lineHeightPx + 4);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.font = fontSpec;
+    ctx.fillStyle = opts.color ?? '#111827';
+    ctx.direction = isArabic ? 'rtl' : 'ltr';
+    ctx.textBaseline = 'middle';
+
+    const align = opts.align ?? 'left';
+    ctx.textAlign = align;
+    const drawX =
+      align === 'right' ? canvas.width - 2 : align === 'center' ? canvas.width / 2 : 2;
+
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, drawX, 2 + lineHeightPx * idx + lineHeightPx / 2);
+    });
+
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      widthMm: canvas.width / pxPerMm,
+      heightMm: canvas.height / pxPerMm,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function exportInvoicePDF(
   invoice: Invoice,
   items: InvoiceItem[],
@@ -240,11 +331,54 @@ export async function exportInvoicePDF(
   showStamp = true
 ): Promise<void> {
   const brand = resolveInvoiceBrand(settings);
-  const [logoImg, sealImg, arabicHeaderData] = await Promise.all([
-    loadImageAsDataUrl(brand.logoUrl),
-    loadImageAsDataUrl(brand.sealUrl),
-    renderArabicHeaderDataUrl(brand),
-  ]);
+  const customerDisplay = invoice.customerName || 'Walk-in Customer';
+  const notesDisplay = invoice.notes || 'Printing, Translation & Typing Center Services';
+  const staffDisplay = `Handled by: ${staffName}`;
+
+  const [logoImg, sealImg, arabicHeaderData, custImg, staffImg, notesImg, ...itemDescImgs] =
+    await Promise.all([
+      loadImageAsDataUrl(brand.logoUrl),
+      loadImageAsDataUrl(brand.sealUrl),
+      renderArabicHeaderDataUrl(brand),
+      hasUnicodeText(customerDisplay)
+        ? renderUnicodeTextDataUrl(customerDisplay, {
+            maxWidthMm: 80,
+            fontSizePt: 9.8,
+            fontWeight: 700,
+            color: '#111827',
+            align: 'left',
+          })
+        : Promise.resolve(null),
+      hasUnicodeText(staffDisplay)
+        ? renderUnicodeTextDataUrl(staffDisplay, {
+            maxWidthMm: 80,
+            fontSizePt: 9.2,
+            fontWeight: 700,
+            color: '#111827',
+            align: 'left',
+          })
+        : Promise.resolve(null),
+      hasUnicodeText(notesDisplay)
+        ? renderUnicodeTextDataUrl(notesDisplay, {
+            maxWidthMm: 80,
+            fontSizePt: 8.2,
+            fontWeight: 500,
+            color: '#374151',
+            align: 'left',
+          })
+        : Promise.resolve(null),
+      ...items.map((item) =>
+        hasUnicodeText(item.serviceNameEn)
+          ? renderUnicodeTextDataUrl(item.serviceNameEn, {
+              maxWidthMm: 72,
+              fontSizePt: 8.5,
+              fontWeight: 600,
+              color: '#1F2937',
+              align: 'left',
+            })
+          : Promise.resolve(null)
+      ),
+    ]);
 
   const doc = new jsPDF();
 
@@ -319,11 +453,21 @@ export async function exportInvoicePDF(
   }
   doc.text(`STATUS: ${invoice.status.toUpperCase()}`, 192, 51.5, { align: 'right' });
 
+  // Measure Bill To & Invoice Details boxes dynamically so wrapped Arabic names never overlap
+  const billToNameH = custImg ? custImg.heightMm : 4.8;
+  const detailsStaffH = staffImg ? staffImg.heightMm : 4.8;
+  const detailsNotesH = notesImg ? notesImg.heightMm : 4.2;
+  const metaBoxH = Math.max(
+    21,
+    13.2 + billToNameH,
+    8.5 + detailsStaffH + detailsNotesH + 3.2
+  );
+
   // Bill To & Details
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(229, 231, 235);
-  doc.roundedRect(14, 59, 88, 21, 2, 2, 'FD');
-  doc.roundedRect(108, 59, 88, 21, 2, 2, 'FD');
+  doc.roundedRect(14, 59, 88, metaBoxH, 2, 2, 'FD');
+  doc.roundedRect(108, 59, 88, metaBoxH, 2, 2, 'FD');
 
   doc.setTextColor(107, 114, 128);
   doc.setFontSize(7.2);
@@ -331,32 +475,52 @@ export async function exportInvoicePDF(
   doc.text('BILL TO', 18, 64.5);
   doc.text('INVOICE DETAILS', 112, 64.5);
 
-  doc.setTextColor(17, 24, 39);
-  doc.setFontSize(9.5);
-  doc.text(invoice.customerName || 'Walk-in Customer', 18, 70);
+  if (custImg) {
+    doc.addImage(custImg.dataUrl, 'PNG', 18, 66.4, custImg.widthMm, custImg.heightMm);
+  } else {
+    doc.setTextColor(17, 24, 39);
+    doc.setFontSize(9.5);
+    doc.text(customerDisplay, 18, 70);
+  }
+  doc.setTextColor(55, 65, 81);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
+  const custMetaY = custImg ? 66.4 + custImg.heightMm + 3.6 : 75.5;
   doc.text(
-    [invoice.customerMobile ? `Mob: ${invoice.customerMobile}` : '', invoice.customerQid ? `QID: ${invoice.customerQid}` : '']
+    [
+      invoice.customerMobile ? `Mob: ${invoice.customerMobile}` : '',
+      invoice.customerQid ? `QID: ${invoice.customerQid}` : '',
+    ]
       .filter(Boolean)
       .join('  ·  ') || 'Walk-in POS Sale',
     18,
-    75.5
+    custMetaY
   );
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.2);
-  doc.text(`Handled by: ${staffName}`, 112, 70);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  doc.text(invoice.notes || 'Printing, Translation & Typing Center Services', 112, 75.5, { maxWidth: 80 });
+  if (staffImg) {
+    doc.addImage(staffImg.dataUrl, 'PNG', 112, 66.4, staffImg.widthMm, staffImg.heightMm);
+  } else {
+    doc.setTextColor(17, 24, 39);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.text(staffDisplay, 112, 70);
+  }
+  const notesY = staffImg ? 66.4 + staffImg.heightMm + 1 : 72.2;
+  if (notesImg) {
+    doc.addImage(notesImg.dataUrl, 'PNG', 112, notesY, notesImg.widthMm, notesImg.heightMm);
+  } else {
+    doc.setTextColor(55, 65, 81);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.text(notesDisplay, 112, staffImg ? notesY + 3.2 : 75.5, { maxWidth: 80 });
+  }
 
   autoTable(doc, {
-    startY: 85,
+    startY: 59 + metaBoxH + 5,
     head: [['#', 'Service Description', 'Qty', 'Gov Fee', 'Service Fee', 'Addl.', 'Disc.', 'Total (QAR)']],
     body: items.map((item, i) => [
       String(i + 1).padStart(2, '0'),
-      item.serviceNameEn,
+      itemDescImgs[i] ? '' : item.serviceNameEn,
       item.quantity,
       formatNumber(item.governmentFee),
       formatNumber(item.serviceCharge),
@@ -366,6 +530,27 @@ export async function exportInvoicePDF(
     ]),
     headStyles: { fillColor: [20, 83, 45], textColor: 255, fontSize: 8.5 },
     styles: { fontSize: 8.5, cellPadding: 3 },
+    didParseCell: (data) => {
+      if (data.section === 'body') {
+        const img = itemDescImgs[data.row.index];
+        if (img && data.column.index === 1) {
+          data.cell.styles.minCellHeight = Math.max(8, img.heightMm + 3);
+        }
+      }
+    },
+    didDrawCell: (data) => {
+      if (data.section === 'body' && data.column.index === 1) {
+        const img = itemDescImgs[data.row.index];
+        if (img) {
+          const maxW = Math.max(10, data.cell.width - 4);
+          const scale = Math.min(1, maxW / img.widthMm);
+          const w = img.widthMm * scale;
+          const h = img.heightMm * scale;
+          const drawY = data.cell.y + Math.max(1.5, (data.cell.height - h) / 2);
+          doc.addImage(img.dataUrl, 'PNG', data.cell.x + 2, drawY, w, h);
+        }
+      }
+    },
     columnStyles: {
       0: { halign: 'center', cellWidth: 10 },
       2: { halign: 'center', cellWidth: 12 },
@@ -506,12 +691,43 @@ export async function exportThermalReceiptPDF(
   showStamp = true
 ): Promise<void> {
   const brand = resolveInvoiceBrand(settings);
-  const [logoImg, sealImg, arNameImg, paidArImg] = await Promise.all([
-    loadImageAsDataUrl(brand.logoUrl),
-    loadImageAsDataUrl(brand.sealUrl),
-    renderCenteredArabicTextDataUrl(brand.fullNameAr, '#111827', 16, 300, 28),
-    renderCenteredArabicTextDataUrl('مدفوع', '#15803D', 14, 100, 22),
-  ]);
+  const custText = invoice.customerName || 'Walk-in Customer';
+  const [logoImg, sealImg, arNameImg, paidArImg, custImg, staffImg, ...itemDescImgs] =
+    await Promise.all([
+      loadImageAsDataUrl(brand.logoUrl),
+      loadImageAsDataUrl(brand.sealUrl),
+      renderCenteredArabicTextDataUrl(brand.fullNameAr, '#111827', 16, 300, 28),
+      renderCenteredArabicTextDataUrl('مدفوع', '#15803D', 14, 100, 22),
+      hasUnicodeText(custText)
+        ? renderUnicodeTextDataUrl(custText, {
+            maxWidthMm: 50,
+            fontSizePt: 7.4,
+            fontWeight: 700,
+            color: '#111827',
+            align: 'right',
+          })
+        : Promise.resolve(null),
+      hasUnicodeText(staffName)
+        ? renderUnicodeTextDataUrl(staffName, {
+            maxWidthMm: 50,
+            fontSizePt: 7.4,
+            fontWeight: 600,
+            color: '#111827',
+            align: 'right',
+          })
+        : Promise.resolve(null),
+      ...items.map((it, idx) =>
+        hasUnicodeText(it.serviceNameEn)
+          ? renderUnicodeTextDataUrl(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, {
+              maxWidthMm: 69,
+              fontSizePt: 7.3,
+              fontWeight: 700,
+              color: '#111827',
+              align: 'left',
+            })
+          : Promise.resolve(null)
+      ),
+    ]);
 
   // Pre-measure height accurately so the 80mm receipt PDF fits tightly on a single strip
   const tempDoc = new jsPDF({ unit: 'mm', format: [80, 200] });
@@ -519,12 +735,19 @@ export async function exportThermalReceiptPDF(
   tempDoc.setFontSize(7.5);
   let itemsHeight = 0;
   items.forEach((it, idx) => {
-    const wrapped = tempDoc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 68);
-    itemsHeight += wrapped.length * 3.4 + 4.2;
+    const img = itemDescImgs[idx];
+    if (img) {
+      itemsHeight += img.heightMm + 4.8;
+    } else {
+      const wrapped = tempDoc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 68);
+      itemsHeight += wrapped.length * 3.4 + 4.2;
+    }
   });
+  const custExtraH = custImg ? Math.max(0, custImg.heightMm - 3) : 0;
+  const staffExtraH = staffImg ? Math.max(0, staffImg.heightMm - 3) : 0;
   const extraMobileH = invoice.customerMobile ? 3.8 : 0;
   const stampH = showStamp ? 22 : 0;
-  const pageH = Math.max(115, 70 + extraMobileH + itemsHeight + 30 + stampH + 10);
+  const pageH = Math.max(115, 72 + extraMobileH + custExtraH + staffExtraH + itemsHeight + 30 + stampH + 10);
 
   const doc = new jsPDF({ unit: 'mm', format: [80, pageH] });
   const cx = 40;
@@ -580,34 +803,52 @@ export async function exportThermalReceiptPDF(
   drawDashedLine();
 
   doc.setFontSize(7.4);
-  const drawKV = (k: string, v: string, bold = false) => {
+  const drawKV = (k: string, v: string, bold = false, unicodeImg?: RenderedTextImage | null) => {
     doc.setFont('courier', 'normal');
     doc.setTextColor(55, 65, 81);
     doc.text(k, left, y);
-    doc.setFont('courier', bold ? 'bold' : 'normal');
-    doc.setTextColor(17, 24, 39);
-    doc.text(v, right, y, { align: 'right' });
-    y += 3.8;
+    if (unicodeImg) {
+      doc.addImage(
+        unicodeImg.dataUrl,
+        'PNG',
+        right - unicodeImg.widthMm,
+        y - 2.6,
+        unicodeImg.widthMm,
+        unicodeImg.heightMm
+      );
+      y += Math.max(3.8, unicodeImg.heightMm + 1.1);
+    } else {
+      doc.setFont('courier', bold ? 'bold' : 'normal');
+      doc.setTextColor(17, 24, 39);
+      doc.text(v, right, y, { align: 'right' });
+      y += 3.8;
+    }
   };
 
   drawKV('Inv #:', invoice.invoiceNumber, true);
   drawKV('Date:', invoice.invoiceDate.slice(0, 16).replace('T', ' '));
-  drawKV('Customer:', (invoice.customerName || 'Walk-in Customer').slice(0, 26));
+  drawKV('Customer:', custText.slice(0, 26), false, custImg);
   if (invoice.customerMobile) {
     drawKV('Mobile:', invoice.customerMobile);
   }
-  drawKV('Staff:', staffName.slice(0, 26));
+  drawKV('Staff:', staffName.slice(0, 26), false, staffImg);
 
   y += 0.5;
   drawDashedLine();
 
   items.forEach((it, idx) => {
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(7.3);
-    doc.setTextColor(17, 24, 39);
-    const wrapped = doc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 69);
-    doc.text(wrapped, left, y);
-    y += wrapped.length * 3.4;
+    const img = itemDescImgs[idx];
+    if (img) {
+      doc.addImage(img.dataUrl, 'PNG', left, y - 2.4, img.widthMm, img.heightMm);
+      y += img.heightMm + 0.8;
+    } else {
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(7.3);
+      doc.setTextColor(17, 24, 39);
+      const wrapped = doc.splitTextToSize(`${idx + 1}. ${it.serviceNameEn} (x${it.quantity})`, 69);
+      doc.text(wrapped, left, y);
+      y += wrapped.length * 3.4;
+    }
 
     doc.setFont('courier', 'normal');
     doc.setFontSize(6.6);

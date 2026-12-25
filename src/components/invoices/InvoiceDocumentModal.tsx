@@ -399,7 +399,7 @@ export const InvoiceDocumentModal: React.FC<{
                 <div className="text-[10px] font-bold uppercase tracking-wide text-[#6B7280] mb-1">
                   Bill To / بيانات العميل
                 </div>
-                <div className="text-sm font-bold text-[#111827]">
+                <div dir="auto" className="text-sm font-bold text-[#111827]">
                   {invoice.customerName || 'Walk-in Customer'}
                 </div>
                 {invoice.customerMobile && (
@@ -618,7 +618,7 @@ export const InvoiceDocumentModal: React.FC<{
           <div className="space-y-0.5 border-b border-dashed border-[#9CA3AF] pb-2">
             <div className="flex justify-between"><span>Inv #:</span><span className="font-bold">{invoice.invoiceNumber}</span></div>
             <div className="flex justify-between"><span>Date:</span><span>{invoice.invoiceDate.slice(0, 16).replace('T', ' ')}</span></div>
-            <div className="flex justify-between"><span>Customer:</span><span className="truncate max-w-[170px]">{invoice.customerName || 'Walk-in Customer'}</span></div>
+            <div className="flex justify-between gap-2"><span>Customer:</span><span dir="auto" className="truncate max-w-[170px] text-end">{invoice.customerName || 'Walk-in Customer'}</span></div>
             {invoice.customerMobile && (
               <div className="flex justify-between"><span>Mobile:</span><span>{invoice.customerMobile}</span></div>
             )}
